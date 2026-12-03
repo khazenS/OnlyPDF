@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.khazens.onlypdf.core.data.AppDatabase
+import io.github.khazens.onlypdf.core.data.BookmarksRepository
 import io.github.khazens.onlypdf.core.data.RecentDocumentsRepository
 import io.github.khazens.onlypdf.core.data.SettingsRepository
 import io.github.khazens.onlypdf.core.data.ThumbnailStore
@@ -63,7 +64,12 @@ class ReaderViewModelTest {
         database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        recents = RecentDocumentsRepository(database.recentDocumentDao(), ThumbnailStore(tempFolder.newFolder()))
+        recents =
+            RecentDocumentsRepository(
+                database.recentDocumentDao(),
+                ThumbnailStore(tempFolder.newFolder()),
+                database.bookmarkDao(),
+            )
         settings = SettingsRepository(PreferenceDataStoreFactory.create { File(tempFolder.root, "s.preferences_pb") })
     }
 
@@ -73,8 +79,15 @@ class ReaderViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(source: DocumentSource) =
-        ReaderViewModel(uri, canReopen = true, source, recents, settings, ioDispatcher = dispatcher)
+    private fun viewModel(source: DocumentSource) = ReaderViewModel(
+        uri,
+        canReopen = true,
+        source,
+        recents,
+        settings,
+        BookmarksRepository(database.bookmarkDao()),
+        ioDispatcher = dispatcher,
+    )
 
     @Test
     fun encryptedFileAsksForPasswordThenReportsWrongPassword() = runTest(dispatcher) {
@@ -118,7 +131,7 @@ class ReaderViewModelTest {
         recents.recordOpened(uri.toString(), "test.pdf", pageCount = 10, canReopen = false)
         val vm = viewModel(FakeSource(OpenResult.Failure(OpenResult.Reason.UNREADABLE)))
 
-        vm.forgetDocument()
+        vm.forgetDocument().join()
 
         assertNull(recents.get(uri.toString()))
     }

@@ -15,6 +15,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             theme = enumOrDefault(prefs[THEME], AppTheme.SYSTEM),
             pageColorMode = enumOrDefault(prefs[PAGE_COLOR_MODE], PageColorMode.NORMAL),
             keepScreenOn = prefs[KEEP_SCREEN_ON] ?: false,
+            twoPageView = prefs[TWO_PAGE_VIEW] ?: false,
         )
     }
 
@@ -30,10 +31,15 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEEP_SCREEN_ON] = enabled }
     }
 
+    suspend fun setTwoPageView(enabled: Boolean) {
+        dataStore.edit { it[TWO_PAGE_VIEW] = enabled }
+    }
+
     private companion object {
         val THEME = stringPreferencesKey("theme")
         val PAGE_COLOR_MODE = stringPreferencesKey("page_color_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val TWO_PAGE_VIEW = booleanPreferencesKey("two_page_view")
 
         /** Falls back to [default] when a stored value is unknown (e.g. after a downgrade). */
         inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =

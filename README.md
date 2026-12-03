@@ -6,8 +6,8 @@ OnlyPDF opens PDFs from WhatsApp, your browser, a file manager or the system fil
 picker and lets you read them smoothly. It has no ads, no tracking and no
 telemetry, and it does not even request the internet permission.
 
-> Status: early development (Phase 1, fast reading). Note taking, search and
-> cloud sync are on the [roadmap](#roadmap).
+> Status: early development (phase 2 of the [roadmap](#roadmap) is done).
+> Note taking and cloud sync are next.
 
 ## Features
 
@@ -21,6 +21,13 @@ telemetry, and it does not even request the internet permission.
 - Page colors: normal, **night** (inverted) and sepia
 - Full screen reading, optional "keep screen on"
 - Password protected PDFs
+- **Search** in the whole document with highlighted matches and previous/next
+  (case-insensitive, Turkish letters included)
+- **Select text** with a long press, adjust it with handles, copy or share it
+- **Table of contents**, a **page thumbnail grid** and **bookmarks**
+- Tap links inside the PDF: internal links jump to their page, web, e-mail and
+  phone links open in the matching app
+- **Two pages side by side** in landscape (optional)
 - English and Turkish
 
 ## Privacy
@@ -61,9 +68,10 @@ regenerated with `testdata/generate.sh`.
 ```
 app/               Activity, "Open with" handling, screen switching, theme
 core/pdf/          MuPDF wrapper: opening, passwords, rendering pages and tiles
-core/data/         Room database (recent files) and DataStore (settings)
+core/data/         Room database (recent files, bookmarks) and DataStore (settings)
 feature/library/   Home screen: recent files, "Open file", theme
-feature/reader/    Reader screen, the zoomable page viewer and its renderer
+feature/reader/    Reader screen, the zoomable page viewer and its renderer,
+                   search, text selection and links
 testdata/          Copyright-free PDFs for tests
 ```
 
@@ -84,9 +92,9 @@ release. The workflow expects these repository secrets:
 
 ## Roadmap
 
-1. **Fast reading** (in progress): everything listed under Features
-2. **Studying**: text search, text selection and copy, table of contents, page
-   thumbnails, bookmarks, two-page view on tablets, clickable links
+1. **Fast reading** (done)
+2. **Studying** (done): search, text selection, table of contents, page
+   thumbnails, bookmarks, two-page view, clickable links
 3. **Notes**: highlight, underline, freehand pen with stylus pressure and palm
    rejection, sticky notes, undo/redo, saved as standard PDF annotations
 4. **Library**: folders, tags, favorites, tabs, split screen, book mode

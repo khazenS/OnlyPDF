@@ -9,4 +9,6 @@ data class Settings(
     val theme: AppTheme = AppTheme.SYSTEM,
     val pageColorMode: PageColorMode = PageColorMode.NORMAL,
     val keepScreenOn: Boolean = false,
+    /** Show two pages side by side when the screen is wider than tall. */
+    val twoPageView: Boolean = false,
 )

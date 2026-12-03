@@ -4,6 +4,11 @@ import android.graphics.Bitmap
 import com.artifex.mupdf.fitz.Cookie
 import com.artifex.mupdf.fitz.Document
 import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.Outline
+import com.artifex.mupdf.fitz.Point
+import com.artifex.mupdf.fitz.Quad
+import com.artifex.mupdf.fitz.Rect
+import com.artifex.mupdf.fitz.StructuredText
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
 import java.io.Closeable
 import java.util.concurrent.Executors
@@ -25,7 +30,8 @@ class PdfDocument internal constructor(
     private val source: Closeable,
     /** Size of every page in points, loaded once when the document is opened. */
     val pageSizes: List<PageSize>,
-) : Closeable {
+) : Closeable,
+    PdfTextSource {
 
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "pdf-worker") }
     private val dispatcher = executor.asCoroutineDispatcher()
@@ -33,7 +39,7 @@ class PdfDocument internal constructor(
     @Volatile
     private var closed = false
 
-    val pageCount: Int get() = pageSizes.size
+    override val pageCount: Int get() = pageSizes.size
 
     /**
      * Draws part of a page into [bitmap].
@@ -98,11 +104,127 @@ class PdfDocument internal constructor(
         }
     }
 
+    /** The table of contents, or an empty list if the document has none. */
+    suspend fun outline(): List<OutlineItem> = onWorker(emptyList()) {
+        document.loadOutline()?.map { it.toItem() } ?: emptyList()
+    }
+
+    /** Finds [query] on one page, ignoring case (Turkish letters included). One hit per match. */
+    override suspend fun search(pageIndex: Int, query: String): List<SearchHit> = onWorker(emptyList()) {
+        if (query.isBlank()) return@onWorker emptyList()
+        // Page.search is used on purpose: StructuredText.search crashes in MuPDF 1.28's JNI layer.
+        val page = document.loadPage(pageIndex)
+        val results = try {
+            page.search(query.trim()).orEmpty()
+        } finally {
+            page.destroy()
+        }
+        results.map { quads -> SearchHit(pageIndex, quads.map { it.toPdfRect(pageIndex) }) }
+    }
+
+    override suspend fun links(pageIndex: Int): List<PdfLink> = onWorker(emptyList()) {
+        val page = document.loadPage(pageIndex)
+        try {
+            page.links.orEmpty().mapNotNull { link ->
+                val bounds = link.bounds.toPdfRect(pageIndex)
+                val uri = link.uri ?: return@mapNotNull null
+                if (link.isExternal) {
+                    PdfLink.External(bounds, uri)
+                } else {
+                    val target = document.pageNumberFromLocation(document.resolveLink(link))
+                    if (target in 0 until pageCount) PdfLink.Internal(bounds, target) else null
+                }
+            }
+        } finally {
+            page.destroy()
+        }
+    }
+
+    /**
+     * Selects the text between two points on a page, like dragging a finger over it.
+     * With [words] true the selection snaps to whole words (used for long press).
+     */
+    override suspend fun selectText(pageIndex: Int, from: PdfPoint, to: PdfPoint, words: Boolean): TextSelection? =
+        onWorker(null) {
+            val text = textOf(pageIndex)
+            val origin = pageOrigin(pageIndex)
+            var a = Point(from.x + origin.x, from.y + origin.y)
+            var b = Point(to.x + origin.x, to.y + origin.y)
+            if (words) {
+                val snapped = text.snapSelection(a, b, StructuredText.SELECT_WORDS) ?: return@onWorker null
+                a = Point(snapped.ul_x, snapped.ul_y)
+                b = Point(snapped.lr_x, snapped.lr_y)
+            }
+            val copied = text.copy(a, b)
+            if (copied.isNullOrBlank()) return@onWorker null
+            TextSelection(pageIndex, copied, text.highlight(a, b).map { it.toPdfRect(pageIndex) })
+        }
+
+    /** Text of a whole page, used for tests and "select all". */
+    suspend fun pageText(pageIndex: Int): String = onWorker("") { textOf(pageIndex).asText() }
+
+    /** Runs [block] on the worker thread; returns [fallback] if the document is closed or damaged. */
+    private suspend fun <T> onWorker(fallback: T, block: () -> T): T {
+        if (closed) return fallback
+        return try {
+            withContext(dispatcher) {
+                if (closed) fallback else block()
+            }
+        } catch (e: CancellationException) {
+            if (closed && currentCoroutineContext().isActive) fallback else throw e
+        } catch (e: RuntimeException) {
+            fallback
+        }
+    }
+
+    // Cache of the last page's text: selecting by dragging asks for the same page many times.
+    private var cachedText: Pair<Int, StructuredText>? = null
+
+    private fun textOf(pageIndex: Int): StructuredText {
+        cachedText?.let { (index, text) -> if (index == pageIndex) return text }
+        val page = document.loadPage(pageIndex)
+        val text = try {
+            page.toStructuredText()
+        } finally {
+            page.destroy()
+        }
+        cachedText?.second?.destroy()
+        cachedText = pageIndex to text
+        return text
+    }
+
+    /** MuPDF page coordinates may not start at (0, 0); ours always do. */
+    private fun pageOrigin(pageIndex: Int): Point {
+        val page = document.loadPage(pageIndex)
+        return try {
+            page.bounds.let { Point(it.x0, it.y0) }
+        } finally {
+            page.destroy()
+        }
+    }
+
+    private fun Quad.toPdfRect(pageIndex: Int): PdfRect = toRect().toPdfRect(pageIndex)
+
+    private fun Rect.toPdfRect(pageIndex: Int): PdfRect {
+        val origin = pageOrigin(pageIndex)
+        return PdfRect(x0 - origin.x, y0 - origin.y, x1 - origin.x, y1 - origin.y)
+    }
+
+    private fun Outline.toItem(): OutlineItem {
+        val page = try {
+            document.pageNumberFromLocation(document.resolveLink(this)).takeIf { it in 0 until pageCount }
+        } catch (e: RuntimeException) {
+            null
+        }
+        return OutlineItem(title.orEmpty().trim(), page, down?.map { it.toItem() } ?: emptyList())
+    }
+
     /** Releases native memory. Waits for any running render to finish first. */
     override fun close() {
         if (closed) return
         closed = true
         executor.execute {
+            cachedText?.second?.destroy()
             document.destroy()
             source.close()
         }

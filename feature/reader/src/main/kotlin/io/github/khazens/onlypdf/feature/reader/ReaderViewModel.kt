@@ -4,15 +4,20 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.khazens.onlypdf.core.data.BookmarksRepository
 import io.github.khazens.onlypdf.core.data.PageColorMode
 import io.github.khazens.onlypdf.core.data.RecentDocumentsRepository
 import io.github.khazens.onlypdf.core.data.Settings
 import io.github.khazens.onlypdf.core.data.SettingsRepository
 import io.github.khazens.onlypdf.core.pdf.OpenResult
 import io.github.khazens.onlypdf.core.pdf.PdfDocument
+import io.github.khazens.onlypdf.feature.reader.text.LinkFinder
+import io.github.khazens.onlypdf.feature.reader.text.SearchController
+import io.github.khazens.onlypdf.feature.reader.text.SelectionController
 import io.github.khazens.onlypdf.feature.reader.viewer.PdfViewerState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,8 +33,18 @@ sealed interface ReaderUiState {
 
     data class Error(val reason: OpenResult.Reason) : ReaderUiState
 
-    /** [viewerState] lives here so the reading position survives screen rotation. */
-    data class Ready(val document: PdfDocument, val title: String, val viewerState: PdfViewerState) : ReaderUiState
+    /**
+     * The open document. [viewerState] and the text controllers live here so the
+     * reading position, search and selection survive screen rotation.
+     */
+    data class Ready(
+        val document: PdfDocument,
+        val title: String,
+        val viewerState: PdfViewerState,
+        val search: SearchController,
+        val selection: SelectionController,
+        val links: LinkFinder,
+    ) : ReaderUiState
 }
 
 /** Things the reader needs from the platform, kept small so tests can fake them. */
@@ -49,6 +64,7 @@ class ReaderViewModel(
     private val source: DocumentSource,
     private val recents: RecentDocumentsRepository,
     private val settingsRepository: SettingsRepository,
+    private val bookmarksRepository: BookmarksRepository,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -57,6 +73,10 @@ class ReaderViewModel(
 
     val settings: StateFlow<Settings> =
         settingsRepository.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
+
+    /** Bookmarked pages of this document. */
+    val bookmarks: StateFlow<List<Int>> =
+        bookmarksRepository.pages(uri.toString()).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var lastSaved: Pair<Int, Float>? = null
 
@@ -85,10 +105,20 @@ class ReaderViewModel(
         viewModelScope.launch { settingsRepository.setKeepScreenOn(enabled) }
     }
 
-    /** Removes a document that can no longer be opened from the recent list. */
-    fun forgetDocument() {
-        viewModelScope.launch { recents.remove(uri.toString()) }
+    fun setTwoPageView(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setTwoPageView(enabled) }
     }
+
+    fun toggleBookmark(page: Int) {
+        viewModelScope.launch { bookmarksRepository.toggle(uri.toString(), page) }
+    }
+
+    fun removeBookmark(page: Int) {
+        viewModelScope.launch { bookmarksRepository.remove(uri.toString(), page) }
+    }
+
+    /** Removes a document that can no longer be opened from the recent list. */
+    fun forgetDocument(): Job = viewModelScope.launch { recents.remove(uri.toString()) }
 
     private fun open(password: String?) {
         viewModelScope.launch {
@@ -109,7 +139,14 @@ class ReaderViewModel(
             val thumbnail = document.renderPage(0, THUMBNAIL_WIDTH) ?: return@launch
             withContext(ioDispatcher) { source.saveThumbnail(uri, thumbnail) }
         }
-        return ReaderUiState.Ready(document, title, PdfViewerState(document.pageSizes, recent.lastPage, recent.zoom))
+        return ReaderUiState.Ready(
+            document = document,
+            title = title,
+            viewerState = PdfViewerState(document.pageSizes, recent.lastPage, recent.zoom),
+            search = SearchController(document, viewModelScope),
+            selection = SelectionController(document, viewModelScope),
+            links = LinkFinder(document),
+        )
     }
 
     override fun onCleared() {

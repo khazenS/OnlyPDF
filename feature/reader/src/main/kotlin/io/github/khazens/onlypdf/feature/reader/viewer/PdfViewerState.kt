@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import io.github.khazens.onlypdf.core.pdf.PageSize
+import io.github.khazens.onlypdf.core.pdf.PdfRect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -40,13 +41,22 @@ class PdfViewerState(
 
     val pageCount: Int get() = pageSizes.size
 
+    private var singlePage: Int? = null
+
     val currentPage: Int get() = viewport?.currentPage ?: initialPage
 
     val zoom: Float get() = viewport?.zoom ?: initialZoom
 
-    internal fun onSizeChanged(width: Float, height: Float, pageGap: Float, topPadding: Float, bottomPadding: Float) {
+    internal fun onLayoutChanged(
+        width: Float,
+        height: Float,
+        pageGap: Float,
+        topPadding: Float,
+        bottomPadding: Float,
+        columns: Int,
+    ) {
         if (width <= 0f || height <= 0f) return
-        val layout = DocumentLayout(pageSizes, width, pageGap, topPadding, bottomPadding)
+        val layout = DocumentLayout(pageSizes, width, pageGap, topPadding, bottomPadding, columns)
         val current = viewport
         viewport = if (current == null) {
             Viewport(layout, height)
@@ -56,9 +66,13 @@ class PdfViewerState(
             current.layout.viewportWidth != width ||
             current.height != height ||
             current.layout.topPadding != topPadding ||
-            current.layout.bottomPadding != bottomPadding
+            current.layout.bottomPadding != bottomPadding ||
+            current.layout.columns != columns
         ) {
-            current.resized(layout, height)
+            // Remember the exact page when entering two-page view, so leaving it
+            // returns to that page and not to the first page of its row.
+            if (current.layout.columns == 1) singlePage = current.currentPage
+            current.resized(layout, height, preferredPage = singlePage)
         } else {
             current
         }
@@ -74,6 +88,14 @@ class PdfViewerState(
 
     fun goToPage(index: Int) {
         viewport = viewport?.scrollToPage(index)
+    }
+
+    /**
+     * Scrolls so that [rect] of [page] is visible below the toolbar ([visibleTop] px)
+     * and above the keyboard ([hiddenBottom] px covered at the bottom).
+     */
+    fun showRect(page: Int, rect: PdfRect, visibleTop: Float, hiddenBottom: Float = 0f) {
+        viewport = viewport?.let { it.scrollToShow(page, rect, visibleTop, it.height - hiddenBottom) }
     }
 
     fun scrollToFraction(fraction: Float) {

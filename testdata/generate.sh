@@ -151,4 +151,19 @@ A4L (Page 3 A4L) 10 body showpage
 PS
 gen_ps "$OUT/mixed_sizes.pdf" "$TMP/mixed.ps"
 
+# 9. links.pdf - 3 pages; page 1 has a link to page 3 and a link to a web page
+cat > "$TMP/links.ps" <<'PS'
+A4P (Links) 2 body
+/Helvetica findfont 20 scalefont setfont
+60 600 moveto (Go to page 3) show
+60 500 moveto (Visit example.com) show
+[ /Rect [50 590 260 625] /Border [0 0 0] /Page 3 /View [/XYZ null null null] /Subtype /Link /ANN pdfmark
+[ /Rect [50 490 260 525] /Border [0 0 0]
+  /Action << /Subtype /URI /URI (https://example.com/) >> /Subtype /Link /ANN pdfmark
+showpage
+A4P (Page 2) 10 body showpage
+A4P (Page 3) 10 body showpage
+PS
+gen_ps "$OUT/links.pdf" "$TMP/links.ps"
+
 echo "Generated test PDFs in $OUT"

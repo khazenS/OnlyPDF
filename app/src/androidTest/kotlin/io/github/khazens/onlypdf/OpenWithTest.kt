@@ -35,8 +35,9 @@ class OpenWithTest {
     @Before
     fun clearRecentFiles() = runBlocking {
         // The database stays open between tests (same process), so clear it through the app.
-        val recents = (context.applicationContext as OnlyPdfApplication).container.recentDocuments
-        recents.recentDocuments.first().forEach { recents.remove(it.uri) }
+        val container = (context.applicationContext as OnlyPdfApplication).container
+        container.recentDocuments.recentDocuments.first().forEach { container.recentDocuments.remove(it.uri) }
+        container.settings.setTwoPageView(false)
     }
 
     private fun viewIntent(name: String) = Intent(Intent.ACTION_VIEW, TestPdfProvider.uri(name))
@@ -112,13 +113,22 @@ class OpenWithTest {
     }
 
     @Test
-    fun rotationKeepsCurrentPage() {
+    fun rotationKeepsCurrentPage() = rotateAndCheckPage(twoPageView = false)
+
+    @Test
+    fun rotationIntoTwoPageViewAndBackKeepsCurrentPage() = rotateAndCheckPage(twoPageView = true)
+
+    private fun rotateAndCheckPage(twoPageView: Boolean) {
+        runBlocking {
+            (context.applicationContext as OnlyPdfApplication).container.settings.setTwoPageView(twoPageView)
+        }
         ActivityScenario.launch<MainActivity>(viewIntent("large.pdf")).use { scenario ->
             goToPage(42)
             waitForText("42 / 320")
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
             compose.waitForIdle()
-            waitForText("42 / 320")
+            // In two-page view the indicator shows the row's first page.
+            waitForText(if (twoPageView) "41 / 320" else "42 / 320")
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
             compose.waitForIdle()
             waitForText("42 / 320")
@@ -137,7 +147,8 @@ class OpenWithTest {
 
     private fun goToPage(page: Int) {
         waitForTag("page_indicator")
-        compose.onNode(hasContentDescription("Go to page")).performClick()
+        compose.onNode(hasContentDescription("More options")).performClick()
+        compose.onNodeWithText("Go to page").performClick()
         waitForTag("page_field")
         compose.onNodeWithTag("page_field").performTextInput(page.toString())
         compose.onNodeWithText("Go").performClick()

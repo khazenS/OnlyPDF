@@ -22,6 +22,7 @@ and properties are.
 | `turkish.pdf` | 2 | A4 portrait | Turkish text with `ÇçĞğİıÖöŞşÜü`, embedded Liberation Sans, text extractable/searchable (e.g. search "Iğdır", "Şırnak", "Üsküdar") |
 | `landscape.pdf` | 2 | A4 landscape (842x595 pt) | Simple text |
 | `mixed_sizes.pdf` | 3 | A4 portrait, A5 portrait (420x595 pt), A4 landscape | One size per page, in that order |
+| `links.pdf` | 3 | A4 portrait | Page 1: "Go to page 3" links to page 3, "Visit example.com" links to `https://example.com/` |
 | `corrupt.pdf` | - | - | `%PDF-1.7` header, truncated objects, garbage, no xref/trailer; must fail to open |
 | `not_a_pdf.pdf` | - | - | Plain text file with a `.pdf` extension; must fail to open |
 

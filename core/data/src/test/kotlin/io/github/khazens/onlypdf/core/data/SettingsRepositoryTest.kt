@@ -35,8 +35,12 @@ class SettingsRepositoryTest {
         repo.setTheme(AppTheme.DARK)
         repo.setPageColorMode(PageColorMode.SEPIA)
         repo.setKeepScreenOn(true)
+        repo.setTwoPageView(true)
 
-        assertEquals(Settings(AppTheme.DARK, PageColorMode.SEPIA, keepScreenOn = true), repo.settings.first())
+        assertEquals(
+            Settings(AppTheme.DARK, PageColorMode.SEPIA, keepScreenOn = true, twoPageView = true),
+            repo.settings.first(),
+        )
     }
 
     @Test

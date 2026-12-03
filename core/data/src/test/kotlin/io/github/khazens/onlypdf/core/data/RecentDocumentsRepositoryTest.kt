@@ -29,7 +29,7 @@ class RecentDocumentsRepositoryTest {
     private var now = 1_000L
 
     private fun repository(maxEntries: Int = 50) =
-        RecentDocumentsRepository(database.recentDocumentDao(), thumbnails, maxEntries) { now }
+        RecentDocumentsRepository(database.recentDocumentDao(), thumbnails, database.bookmarkDao(), maxEntries) { now }
 
     @Before
     fun setUp() {

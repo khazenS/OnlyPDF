@@ -3,6 +3,7 @@ package io.github.khazens.onlypdf
 import android.content.Context
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.khazens.onlypdf.core.data.AppDatabase
+import io.github.khazens.onlypdf.core.data.BookmarksRepository
 import io.github.khazens.onlypdf.core.data.RecentDocumentsRepository
 import io.github.khazens.onlypdf.core.data.SettingsRepository
 import io.github.khazens.onlypdf.core.data.ThumbnailStore
@@ -19,7 +20,10 @@ class AppContainer(context: Context) {
     private val database by lazy { AppDatabase.create(appContext) }
     private val thumbnails = ThumbnailStore(File(appContext.filesDir, "thumbnails"))
 
-    val recentDocuments by lazy { RecentDocumentsRepository(database.recentDocumentDao(), thumbnails) }
+    val recentDocuments by lazy {
+        RecentDocumentsRepository(database.recentDocumentDao(), thumbnails, database.bookmarkDao())
+    }
+    val bookmarks by lazy { BookmarksRepository(database.bookmarkDao()) }
     val settings by lazy { SettingsRepository(appContext.settingsDataStore) }
     val documentSource: DocumentSource by lazy { AndroidDocumentSource(appContext, thumbnails) }
 }

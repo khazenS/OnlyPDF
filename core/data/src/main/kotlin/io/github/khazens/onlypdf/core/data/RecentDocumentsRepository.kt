@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 class RecentDocumentsRepository(
     private val dao: RecentDocumentDao,
     private val thumbnails: ThumbnailStore,
+    private val bookmarks: BookmarkDao,
     private val maxEntries: Int = MAX_ENTRIES,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -37,9 +38,11 @@ class RecentDocumentsRepository(
 
     suspend fun savePosition(uri: String, page: Int, zoom: Float) = dao.updatePosition(uri, page, zoom)
 
+    /** Forgets a document: its entry, thumbnail and bookmarks. */
     suspend fun remove(uri: String) {
         dao.delete(uri)
         thumbnails.delete(uri)
+        bookmarks.deleteAll(uri)
     }
 
     fun thumbnailFile(uri: String): File = thumbnails.fileFor(uri)

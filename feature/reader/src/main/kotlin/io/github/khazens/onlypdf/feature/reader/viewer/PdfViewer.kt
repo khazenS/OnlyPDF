@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -32,14 +33,19 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.khazens.onlypdf.core.data.PageColorMode
 import io.github.khazens.onlypdf.core.pdf.PdfDocument
+import io.github.khazens.onlypdf.core.pdf.PdfRect
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 const val PDF_VIEWER_TAG = "pdf_viewer"
 
+/** A colored area drawn over a page, e.g. a search hit or selected text. */
+data class Highlight(val page: Int, val rect: PdfRect, val color: Color)
+
 /**
- * Shows all pages of [document] in a vertical strip with pinch zoom,
- * fling scrolling and double tap zoom.
+ * Shows all pages of [document] in a vertical strip (or rows of [columns] pages)
+ * with pinch zoom, fling scrolling and double tap zoom. [onTap] and [onLongPress]
+ * get the position on screen.
  */
 @Composable
 fun PdfViewer(
@@ -47,11 +53,19 @@ fun PdfViewer(
     state: PdfViewerState,
     colorMode: PageColorMode,
     modifier: Modifier = Modifier,
+    columns: Int = 1,
+    highlights: List<Highlight> = emptyList(),
     backgroundColor: Color = Color(0xFF3A3A3A),
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    onTap: () -> Unit = {},
+    onTap: (Offset) -> Unit = {},
+    onLongPress: (Offset) -> Unit = {},
     onScrollStarted: () -> Unit = {},
 ) {
+    // The gesture handlers below live across recompositions; always call the latest callbacks.
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val currentOnScrollStarted by rememberUpdatedState(onScrollStarted)
+
     val scope = rememberCoroutineScope()
     val renderer = remember(document) { PageRenderer(document, scope) }
     DisposableEffect(renderer) { onDispose { renderer.clear() } }
@@ -64,8 +78,8 @@ fun PdfViewer(
     val colors = remember(colorMode) { PageColors.of(colorMode) }
 
     var size by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(size, pageGap, topPadding, bottomPadding) {
-        state.onSizeChanged(size.width.toFloat(), size.height.toFloat(), pageGap, topPadding, bottomPadding)
+    LaunchedEffect(size, pageGap, topPadding, bottomPadding, columns) {
+        state.onLayoutChanged(size.width.toFloat(), size.height.toFloat(), pageGap, topPadding, bottomPadding, columns)
     }
 
     // Start and cancel renders as the visible area changes.
@@ -83,7 +97,8 @@ fun PdfViewer(
             // Taps are detected first so that drags (consumed below) cancel them.
             .pointerInput(state) {
                 detectTapGestures(
-                    onTap = { onTap() },
+                    onTap = { currentOnTap(it) },
+                    onLongPress = { currentOnLongPress(it) },
                     onDoubleTap = { position -> scope.launch { state.toggleZoom(position) } },
                 )
             }
@@ -94,7 +109,7 @@ fun PdfViewer(
                         state.isScrolling = true
                     },
                     onPan = { pan ->
-                        onScrollStarted()
+                        currentOnScrollStarted()
                         state.scrollBy(-pan.x, -pan.y)
                     },
                     onZoom = { factor, centroid ->
@@ -114,6 +129,11 @@ fun PdfViewer(
         renderer.version
         val viewport = state.viewport ?: return@Canvas
         drawPages(viewport, renderer, colors)
+        for (highlight in highlights) {
+            if (highlight.page !in viewport.visiblePages) continue
+            val rect = viewport.pageToScreen(highlight.page, highlight.rect)
+            drawRect(highlight.color, rect.topLeft, rect.size)
+        }
     }
 }
 

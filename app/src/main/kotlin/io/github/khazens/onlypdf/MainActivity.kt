@@ -85,6 +85,7 @@ private fun OnlyPdfApp(container: AppContainer, mainViewModel: MainViewModel, on
                     source = container.documentSource,
                     recents = container.recentDocuments,
                     settingsRepository = container.settings,
+                    bookmarksRepository = container.bookmarks,
                 )
             }
             // Documents sent by another app go back to that app, like other viewers do.
