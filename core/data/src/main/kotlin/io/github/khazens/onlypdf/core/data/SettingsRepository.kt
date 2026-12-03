@@ -16,6 +16,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             pageColorMode = enumOrDefault(prefs[PAGE_COLOR_MODE], PageColorMode.NORMAL),
             keepScreenOn = prefs[KEEP_SCREEN_ON] ?: false,
             twoPageView = prefs[TWO_PAGE_VIEW] ?: false,
+            fingerDrawing = prefs[FINGER_DRAWING] ?: true,
         )
     }
 
@@ -35,11 +36,16 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[TWO_PAGE_VIEW] = enabled }
     }
 
+    suspend fun setFingerDrawing(enabled: Boolean) {
+        dataStore.edit { it[FINGER_DRAWING] = enabled }
+    }
+
     private companion object {
         val THEME = stringPreferencesKey("theme")
         val PAGE_COLOR_MODE = stringPreferencesKey("page_color_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val TWO_PAGE_VIEW = booleanPreferencesKey("two_page_view")
+        val FINGER_DRAWING = booleanPreferencesKey("finger_drawing")
 
         /** Falls back to [default] when a stored value is unknown (e.g. after a downgrade). */
         inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =

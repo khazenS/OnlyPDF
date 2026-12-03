@@ -43,29 +43,58 @@ internal class PageRenderer(
     }
     private val jobs = HashMap<Key, Job>()
 
+    /**
+     * Bitmaps of pages that were edited. They are still drawn until the new
+     * version is ready, so the page does not flash empty after each pen stroke.
+     */
+    private val stale = HashMap<Key, Bitmap>()
+
+    /** Document revision shown by each page's base bitmap (see [isShowing]). */
+    private val shownRevision = HashMap<Int, Int>()
+    private var latestRevision = 0
+
     /** Changes whenever a new bitmap is ready, so the viewer knows to redraw. */
     var version by mutableIntStateOf(0)
         private set
 
-    fun base(page: Int): Bitmap? = cache.get(Key(page, BASE))
+    fun base(page: Int): Bitmap? = cache.get(Key(page, BASE)) ?: stale[Key(page, BASE)]
 
-    fun tile(key: Key): Bitmap? = cache.get(key)
+    fun tile(key: Key): Bitmap? = cache.get(key) ?: stale[key]
+
+    /** True once the base bitmap of [page] includes all edits up to [revision]. */
+    fun isShowing(page: Int, revision: Int): Boolean = (shownRevision[page] ?: 0) >= revision
+
+    /**
+     * Marks pages as out of date after an edit. [page] null means every page.
+     * Old bitmaps stay visible until [update] has rendered new ones.
+     */
+    fun invalidate(page: Int?, revision: Int) {
+        latestRevision = revision
+        cache.snapshot().keys.filter { page == null || it.page == page }.forEach { key ->
+            cache.remove(key)?.let { stale[key] = it }
+        }
+        jobs.keys.filter { page == null || it.page == page }.forEach { jobs.remove(it)?.cancel() }
+    }
 
     fun update(viewport: Viewport, zooming: Boolean) {
         val layout = viewport.layout
         // Leave headroom so new bitmaps never push out ones that are still needed.
         val needed = neededKeys(viewport, zooming, budgetBytes = (maxCacheBytes * 0.8f).toLong())
 
-        val stale = jobs.keys.filter { it !in needed }
-        stale.forEach { jobs.remove(it)?.cancel() }
+        jobs.keys.filter { it !in needed }.forEach { jobs.remove(it)?.cancel() }
+        // Out of date bitmaps that are no longer on screen are not worth keeping.
+        stale.keys.retainAll(needed.toSet())
 
         for (key in needed) {
             if (key in jobs || cache.get(key) != null) continue
+            val revision = latestRevision
             jobs[key] = scope.launch {
                 val bitmap = render(key, layout)
                 jobs.remove(key)
                 if (bitmap != null) {
                     cache.put(key, bitmap)
+                    stale.remove(key)
+                    if (key.zoomKey == BASE) shownRevision[key.page] = maxOf(shownRevision[key.page] ?: 0, revision)
                     version++
                 }
             }
@@ -76,6 +105,7 @@ internal class PageRenderer(
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         cache.evictAll()
+        stale.clear()
     }
 
     private suspend fun render(key: Key, layout: DocumentLayout): Bitmap? {

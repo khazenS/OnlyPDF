@@ -10,8 +10,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.FormatStrikethrough
+import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
@@ -53,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.khazens.onlypdf.core.data.PageColorMode
 import io.github.khazens.onlypdf.core.data.Settings
+import io.github.khazens.onlypdf.core.pdf.MarkupStyle
 import io.github.khazens.onlypdf.feature.reader.text.SearchState
 
 private val barColors
@@ -74,6 +79,11 @@ internal fun ReaderTopBar(
     onColorModeChange: (PageColorMode) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
     onTwoPageViewChange: (Boolean) -> Unit,
+    onAnnotate: () -> Unit,
+    onFingerDrawingChange: (Boolean) -> Unit,
+    onSave: () -> Unit,
+    onSaveAs: () -> Unit,
+    onSharePdf: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
@@ -97,6 +107,9 @@ internal fun ReaderTopBar(
             }
             IconButton(onClick = onOpenContents) {
                 Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.reader_contents))
+            }
+            IconButton(onClick = onAnnotate) {
+                Icon(Icons.Filled.Draw, stringResource(R.string.reader_annotate))
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
@@ -135,6 +148,25 @@ internal fun ReaderTopBar(
                         leadingIcon = { Checkbox(checked = settings.keepScreenOn, onCheckedChange = null) },
                         onClick = { onKeepScreenOnChange(!settings.keepScreenOn) },
                     )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.reader_finger_drawing)) },
+                        leadingIcon = { Checkbox(checked = settings.fingerDrawing, onCheckedChange = null) },
+                        onClick = { onFingerDrawingChange(!settings.fingerDrawing) },
+                    )
+                    HorizontalDivider()
+                    listOf(
+                        R.string.reader_save to onSave,
+                        R.string.reader_save_as to onSaveAs,
+                        R.string.reader_share_pdf to onSharePdf,
+                    ).forEach { (label, action) ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(label)) },
+                            onClick = {
+                                menuOpen = false
+                                action()
+                            },
+                        )
+                    }
                 }
             }
         },
@@ -217,15 +249,33 @@ internal fun SearchTopBar(
 /** Toolbar shown while text is selected. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SelectionTopBar(onCopy: () -> Unit, onShare: () -> Unit, onSelectAll: () -> Unit, onClose: () -> Unit) {
+internal fun SelectionTopBar(
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClose: () -> Unit,
+    onMarkup: (MarkupStyle) -> Unit = {},
+    canMarkup: Boolean = false,
+) {
     TopAppBar(
         navigationIcon = {
             IconButton(onClick = onClose) {
                 Icon(Icons.Filled.Close, stringResource(R.string.reader_clear_selection))
             }
         },
-        title = { Text(stringResource(R.string.reader_selection_title)) },
+        title = {},
         actions = {
+            if (canMarkup) {
+                IconButton(onClick = { onMarkup(MarkupStyle.HIGHLIGHT) }) {
+                    Icon(Icons.Filled.BorderColor, stringResource(R.string.reader_highlight))
+                }
+                IconButton(onClick = { onMarkup(MarkupStyle.UNDERLINE) }) {
+                    Icon(Icons.Filled.FormatUnderlined, stringResource(R.string.reader_underline))
+                }
+                IconButton(onClick = { onMarkup(MarkupStyle.STRIKE_OUT) }) {
+                    Icon(Icons.Filled.FormatStrikethrough, stringResource(R.string.reader_strike_out))
+                }
+            }
             IconButton(onClick = onCopy) { Icon(Icons.Filled.ContentCopy, stringResource(R.string.reader_copy)) }
             IconButton(onClick = onShare) { Icon(Icons.Filled.Share, stringResource(R.string.reader_share)) }
             IconButton(onClick = onSelectAll) {

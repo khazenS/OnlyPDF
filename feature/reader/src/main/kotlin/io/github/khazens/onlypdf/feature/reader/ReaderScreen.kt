@@ -3,7 +3,10 @@ package io.github.khazens.onlypdf.feature.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +33,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,10 +62,22 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.khazens.onlypdf.core.pdf.AnnotationInfo
+import io.github.khazens.onlypdf.core.pdf.MarkupStyle
 import io.github.khazens.onlypdf.core.pdf.OpenResult
 import io.github.khazens.onlypdf.core.pdf.PdfLink
+import io.github.khazens.onlypdf.core.pdf.PdfPoint
 import io.github.khazens.onlypdf.core.pdf.TextSelection
+import io.github.khazens.onlypdf.feature.reader.annotate.AnnotationTool
+import io.github.khazens.onlypdf.feature.reader.annotate.AnnotationToolbar
+import io.github.khazens.onlypdf.feature.reader.annotate.InkLayer
+import io.github.khazens.onlypdf.feature.reader.annotate.InkSurface
+import io.github.khazens.onlypdf.feature.reader.annotate.NoteDialog
+import io.github.khazens.onlypdf.feature.reader.annotate.rememberDrawingInput
+import io.github.khazens.onlypdf.feature.reader.annotate.strokeToPagePoints
 import io.github.khazens.onlypdf.feature.reader.text.SearchState
 import io.github.khazens.onlypdf.feature.reader.viewer.Highlight
 import io.github.khazens.onlypdf.feature.reader.viewer.PdfViewer
@@ -103,6 +121,11 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val search by ready.search.state.collectAsStateWithLifecycle()
     val selection by ready.selection.selection.collectAsStateWithLifecycle()
+    val notes = ready.annotations
+    val noteState by notes.state.collectAsStateWithLifecycle()
+    val undoState by notes.undoState.collectAsStateWithLifecycle()
+    val inkPreviews by notes.previews.collectAsStateWithLifecycle()
+    val saveMessage by viewModel.saveMessage.collectAsStateWithLifecycle()
 
     var barsVisible by rememberSaveable { mutableStateOf(true) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
@@ -110,8 +133,15 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
     var showPanel by rememberSaveable { mutableStateOf(false) }
     var draggingHandle by remember { mutableStateOf(false) }
     var recentlyScrolled by remember { mutableStateOf(false) }
+    var noteEdit by remember { mutableStateOf<NoteEdit?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val inkSurface = remember { InkSurface() }
+    val noteMode = noteState.tool != null
+    val saveAsLauncher = rememberLauncherForActivityResult(CreateDocument("application/pdf")) { uri ->
+        uri?.let(viewModel::saveAs)
+    }
 
     val mode = when {
         selection != null -> TopBarMode.SELECTION
@@ -132,12 +162,16 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
         ready.search.clear()
     }
     BackHandler {
-        when (mode) {
-            TopBarMode.SELECTION -> ready.selection.clear()
-            TopBarMode.SEARCH -> closeSearch()
-            TopBarMode.NORMAL -> onBack()
+        when {
+            mode == TopBarMode.SELECTION -> ready.selection.clear()
+            mode == TopBarMode.SEARCH -> closeSearch()
+            noteMode -> notes.setTool(null)
+            else -> onBack()
         }
     }
+    // Save notes quietly whenever the app goes to the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.saveInBackground() }
+    SaveMessages(saveMessage, snackbar, onShown = viewModel::saveMessageShown)
     SystemBarsVisible(topBarVisible)
     KeepScreenOn(settings.keepScreenOn)
 
@@ -169,19 +203,39 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
     }
 
     val onTap: (Offset) -> Unit = { position ->
-        if (selection != null) {
-            ready.selection.clear()
-        } else {
-            val target = viewerState.viewport?.screenToPage(position.x, position.y)
-            scope.launch {
-                when (val link = target?.let { ready.links.linkAt(it.first, it.second) }) {
-                    is PdfLink.Internal -> viewerState.goToPage(link.pageIndex)
-                    is PdfLink.External -> ReaderActions.openLink(context, link.uri)
-                    null -> barsVisible = !barsVisible
+        val viewport = viewerState.viewport
+        val target = viewport?.screenToPage(position.x, position.y)
+        when {
+            selection != null -> ready.selection.clear()
+            target == null -> barsVisible = !barsVisible
+            noteState.tool == AnnotationTool.NOTE -> noteEdit = NoteEdit(target.first, target.second, existing = null)
+            else -> scope.launch {
+                // A tap opens a sticky note, then follows a link, otherwise shows or hides the bars.
+                val tolerance = TAP_RADIUS_PX / (viewport.layout.baseScale * viewport.zoom)
+                val note = notes.noteAt(target.first, target.second, tolerance)
+                val link = if (note == null) ready.links.linkAt(target.first, target.second) else null
+                when {
+                    note != null -> noteEdit = NoteEdit(note.pageIndex, target.second, existing = note)
+                    link is PdfLink.Internal -> viewerState.goToPage(link.pageIndex)
+                    link is PdfLink.External -> ReaderActions.openLink(context, link.uri)
+                    else -> barsVisible = !barsVisible
                 }
             }
         }
     }
+    val drawingInput = rememberDrawingInput(
+        controller = notes,
+        viewerState = viewerState,
+        surface = inkSurface,
+        fingerDrawing = settings.fingerDrawing,
+        onStylusUsed = {
+            // The first time a stylus writes, let fingers scroll (palm rejection).
+            if (settings.fingerDrawing) {
+                viewModel.setFingerDrawing(false)
+                Toast.makeText(context, R.string.reader_stylus_detected, Toast.LENGTH_LONG).show()
+            }
+        },
+    )
     val onLongPress: (Offset) -> Unit = { position ->
         viewerState.viewport?.screenToPage(position.x, position.y)?.let { (page, point) ->
             ready.selection.selectWord(page, point)
@@ -198,7 +252,16 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
             highlights = remember(search, selection) { highlightsOf(search, selection) },
             onTap = onTap,
             onLongPress = onLongPress,
-            onScrollStarted = { if (mode == TopBarMode.NORMAL) barsVisible = false },
+            onScrollStarted = { if (mode == TopBarMode.NORMAL && !noteMode) barsVisible = false },
+            inkPreviews = inkPreviews,
+            drawingInput = drawingInput.takeIf { notes.isEditable },
+            overlay = {
+                if (notes.isEditable) {
+                    InkLayer(inkSurface) { stroke, style, page ->
+                        notes.addStroke(page, strokeToPagePoints(stroke, page, viewerState), style)
+                    }
+                }
+            },
             // Room for the status bar + toolbar above the first page and the
             // navigation bar below the last one.
             contentPadding = PaddingValues(
@@ -221,6 +284,11 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
         ) {
             when (mode) {
                 TopBarMode.SELECTION -> SelectionTopBar(
+                    onMarkup = { style ->
+                        currentSelection?.let { notes.addMarkup(it, style, markupColor(style)) }
+                        ready.selection.clear()
+                    },
+                    canMarkup = notes.isEditable,
                     onCopy = {
                         currentSelection?.let { ReaderActions.copy(context, it.text) }
                         ready.selection.clear()
@@ -255,11 +323,52 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
                     onColorModeChange = viewModel::setPageColorMode,
                     onKeepScreenOnChange = viewModel::setKeepScreenOn,
                     onTwoPageViewChange = viewModel::setTwoPageView,
+                    onAnnotate = {
+                        if (notes.isEditable) {
+                            notes.setTool(AnnotationTool.PEN)
+                        } else {
+                            Toast.makeText(context, R.string.reader_not_editable, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onFingerDrawingChange = viewModel::setFingerDrawing,
+                    onSave = viewModel::save,
+                    onSaveAs = { saveAsLauncher.launch(ready.title) },
+                    onSharePdf = {
+                        scope.launch { viewModel.shareableCopy()?.let { ReaderActions.sharePdf(context, it) } }
+                    },
                 )
             }
         }
 
-        val showOverlays = barsVisible || recentlyScrolled || draggingHandle
+        AnimatedVisibility(
+            visible = noteMode,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            AnnotationToolbar(
+                state = noteState,
+                undo = undoState,
+                onToolChange = notes::setTool,
+                onStyleChange = notes::setStyle,
+                onUndo = notes::undo,
+                onRedo = notes::redo,
+                onDone = {
+                    notes.setTool(null)
+                    viewModel.save()
+                },
+            )
+        }
+
+        SnackbarHost(
+            snackbar,
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (noteMode) 120.dp else 56.dp),
+        )
+
+        val showOverlays = (barsVisible || recentlyScrolled || draggingHandle) && !noteMode
         AnimatedVisibility(
             visible = showOverlays,
             enter = fadeIn(),
@@ -303,11 +412,34 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
         )
     }
 
+    noteEdit?.let { edit ->
+        NoteDialog(
+            initialText = edit.existing?.text.orEmpty(),
+            isNew = edit.existing == null,
+            onSave = { text ->
+                if (edit.existing ==
+                    null
+                ) {
+                    notes.addNote(edit.page, edit.point, text)
+                } else {
+                    notes.editNote(edit.existing, text)
+                }
+                noteEdit = null
+            },
+            onDelete = {
+                edit.existing?.let(notes::delete)
+                noteEdit = null
+            },
+            onDismiss = { noteEdit = null },
+        )
+    }
+
     if (showPanel) {
         NavigationPanel(
             document = document,
             currentPage = viewerState.currentPage,
             bookmarks = bookmarks,
+            loadAnnotatedPages = notes::annotatedPages,
             onGoToPage = {
                 viewerState.goToPage(it)
                 showPanel = false
@@ -317,6 +449,35 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
         )
     }
 }
+
+/** A sticky note being written ([existing] null) or edited. */
+private data class NoteEdit(val page: Int, val point: PdfPoint, val existing: AnnotationInfo?)
+
+/** Tells the user where notes went when it is not the opened file itself. */
+@Composable
+private fun SaveMessages(result: SaveResult?, snackbar: SnackbarHostState, onShown: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(result) {
+        val message = when (result) {
+            null -> return@LaunchedEffect
+            SaveResult.Saved -> context.getString(R.string.reader_saved)
+            is SaveResult.SavedCopy -> context.getString(R.string.reader_saved_copy, result.location)
+            SaveResult.Failed -> context.getString(R.string.reader_save_failed)
+        }
+        // Shown in its own coroutine: marking the message as shown restarts this effect.
+        scope.launch { snackbar.showSnackbar(message, duration = SnackbarDuration.Long) }
+        onShown()
+    }
+}
+
+private fun markupColor(style: MarkupStyle): Int = when (style) {
+    MarkupStyle.HIGHLIGHT -> 0xFFFFEB3B.toInt()
+    MarkupStyle.UNDERLINE -> 0xFF1E5BD8.toInt()
+    MarkupStyle.STRIKE_OUT -> 0xFFD32F2F.toInt()
+}
+
+private const val TAP_RADIUS_PX = 24f
 
 private val SearchHitColor = Color(0x66FFEB3B)
 private val CurrentHitColor = Color(0x99FF9800)

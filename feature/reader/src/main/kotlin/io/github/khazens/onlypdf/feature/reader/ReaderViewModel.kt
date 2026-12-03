@@ -11,11 +11,13 @@ import io.github.khazens.onlypdf.core.data.Settings
 import io.github.khazens.onlypdf.core.data.SettingsRepository
 import io.github.khazens.onlypdf.core.pdf.OpenResult
 import io.github.khazens.onlypdf.core.pdf.PdfDocument
+import io.github.khazens.onlypdf.feature.reader.annotate.AnnotationController
 import io.github.khazens.onlypdf.feature.reader.text.LinkFinder
 import io.github.khazens.onlypdf.feature.reader.text.SearchController
 import io.github.khazens.onlypdf.feature.reader.text.SelectionController
 import io.github.khazens.onlypdf.feature.reader.viewer.PdfViewerState
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +26,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 sealed interface ReaderUiState {
@@ -44,6 +48,7 @@ sealed interface ReaderUiState {
         val search: SearchController,
         val selection: SelectionController,
         val links: LinkFinder,
+        val annotations: AnnotationController,
     ) : ReaderUiState
 }
 
@@ -56,6 +61,21 @@ interface DocumentSource {
     fun saveThumbnail(uri: Uri, bitmap: Bitmap)
 
     fun hasThumbnail(uri: Uri): Boolean
+
+    /** True if notes can be written back to [uri]. */
+    fun isWritable(uri: Uri): Boolean
+
+    /** Writes [document] to [target], or to a new copy if [target] is null or read-only. */
+    suspend fun save(document: PdfDocument, target: Uri?, displayName: String): SaveResult
+
+    /** Writes [document] to a file the user picked ("save as"). */
+    suspend fun saveAs(document: PdfDocument, destination: Uri): Boolean
+
+    /** Writes [document] to a temporary shareable file and returns its URI. */
+    suspend fun shareableCopy(document: PdfDocument, displayName: String): Uri?
+
+    /** Keeps access to [uri] after restarts; false if that is not allowed. */
+    fun persistPermission(uri: Uri): Boolean
 }
 
 class ReaderViewModel(
@@ -65,6 +85,8 @@ class ReaderViewModel(
     private val recents: RecentDocumentsRepository,
     private val settingsRepository: SettingsRepository,
     private val bookmarksRepository: BookmarksRepository,
+    /** Outlives this view model, so notes are still saved after the reader closes. */
+    private val appScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -79,6 +101,15 @@ class ReaderViewModel(
         bookmarksRepository.pages(uri.toString()).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var lastSaved: Pair<Int, Float>? = null
+
+    /** Where notes are saved: the opened file if writable, later a copy or a "save as" file. */
+    private var saveTarget: Uri? = null
+    private val saveLock = Mutex()
+
+    private val _saveMessage = MutableStateFlow<SaveResult?>(null)
+
+    /** Result of the last save the user should hear about; cleared by [saveMessageShown]. */
+    val saveMessage: StateFlow<SaveResult?> = _saveMessage.asStateFlow()
 
     init {
         open(password = null)
@@ -117,6 +148,42 @@ class ReaderViewModel(
         viewModelScope.launch { bookmarksRepository.remove(uri.toString(), page) }
     }
 
+    fun setFingerDrawing(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setFingerDrawing(enabled) }
+    }
+
+    /** Saves notes now, e.g. from the menu or when the app goes to the background. */
+    fun save(): Job = viewModelScope.launch { saveNotes(announceSaved = true) }
+
+    fun saveMessageShown() {
+        _saveMessage.value = null
+    }
+
+    /** "Save as": writes to a file the user created; later saves go there too. */
+    fun saveAs(destination: Uri): Job = viewModelScope.launch {
+        val document = (_state.value as? ReaderUiState.Ready)?.document ?: return@launch
+        saveLock.withLock {
+            val saved = source.saveAs(document, destination)
+            if (saved) {
+                saveTarget = destination
+                val canReopen = withContext(ioDispatcher) { source.persistPermission(destination) }
+                recents.recordOpened(
+                    destination.toString(),
+                    source.displayName(destination),
+                    document.pageCount,
+                    canReopen,
+                )
+            }
+            _saveMessage.value = if (saved) SaveResult.Saved else SaveResult.Failed
+        }
+    }
+
+    /** A copy of the PDF with its notes, ready to share. */
+    suspend fun shareableCopy(): Uri? {
+        val ready = _state.value as? ReaderUiState.Ready ?: return null
+        return source.shareableCopy(ready.document, ready.title)
+    }
+
     /** Removes a document that can no longer be opened from the recent list. */
     fun forgetDocument(): Job = viewModelScope.launch { recents.remove(uri.toString()) }
 
@@ -139,6 +206,7 @@ class ReaderViewModel(
             val thumbnail = document.renderPage(0, THUMBNAIL_WIDTH) ?: return@launch
             withContext(ioDispatcher) { source.saveThumbnail(uri, thumbnail) }
         }
+        saveTarget = uri.takeIf { withContext(ioDispatcher) { source.isWritable(it) } }
         return ReaderUiState.Ready(
             document = document,
             title = title,
@@ -146,11 +214,46 @@ class ReaderViewModel(
             search = SearchController(document, viewModelScope),
             selection = SelectionController(document, viewModelScope),
             links = LinkFinder(document),
+            annotations = AnnotationController(document.annotator, viewModelScope),
         )
     }
 
+    /**
+     * Writes unsaved notes. A read-only file gets a copy in Documents/OnlyPDF,
+     * which then becomes the save target and appears in recent files.
+     */
+    private suspend fun saveNotes(announceSaved: Boolean) {
+        val ready = _state.value as? ReaderUiState.Ready ?: return
+        saveLock.withLock {
+            if (!ready.document.annotator.hasUnsavedChanges) {
+                if (announceSaved) _saveMessage.value = SaveResult.Saved
+                return
+            }
+            val result = source.save(ready.document, saveTarget, ready.title)
+            if (result is SaveResult.SavedCopy) {
+                saveTarget = result.uri
+                recents.recordOpened(result.uri.toString(), ready.title, ready.document.pageCount, canReopen = true)
+            }
+            if (announceSaved || result !is SaveResult.Saved) _saveMessage.value = result
+        }
+    }
+
+    /**
+     * Called when the app goes to the background: save quietly. Runs in the app
+     * scope so it still finishes if the reader closes right after.
+     */
+    fun saveInBackground(): Job = appScope.launch { saveNotes(announceSaved = false) }
+
     override fun onCleared() {
-        (_state.value as? ReaderUiState.Ready)?.document?.close()
+        val document = (_state.value as? ReaderUiState.Ready)?.document ?: return
+        // Save before closing; this view model's own scope is already cancelled.
+        appScope.launch {
+            try {
+                saveNotes(announceSaved = false)
+            } finally {
+                document.close()
+            }
+        }
     }
 
     private companion object {

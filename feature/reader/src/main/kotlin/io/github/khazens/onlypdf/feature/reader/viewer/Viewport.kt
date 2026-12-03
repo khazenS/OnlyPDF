@@ -68,6 +68,18 @@ data class Viewport(
         return page to PdfPoint((contentX - layout.pageLeft(page)) / scale, (contentY - layout.pageTop(page)) / scale)
     }
 
+    /**
+     * Converts a screen point to the coordinates of a given [page], even if the
+     * point is outside it (a pen stroke may leave the page).
+     */
+    fun screenToPageOf(page: Int, x: Float, y: Float): PdfPoint {
+        val scale = layout.baseScale
+        return PdfPoint(
+            ((x + offsetX) / zoom - layout.pageLeft(page)) / scale,
+            ((y + offsetY) / zoom - layout.pageTop(page)) / scale,
+        )
+    }
+
     /** Where a rectangle of a page (in PDF points) is on the screen. */
     fun pageToScreen(page: Int, rect: PdfRect): Rect {
         val scale = layout.baseScale * zoom

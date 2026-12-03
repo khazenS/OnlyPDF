@@ -29,3 +29,25 @@ sealed interface PdfLink {
 
 /** Selected text on one page and the rectangles to highlight it. */
 data class TextSelection(val pageIndex: Int, val text: String, val rects: List<PdfRect>)
+
+/** Text markup made from a text selection. */
+enum class MarkupStyle { HIGHLIGHT, UNDERLINE, STRIKE_OUT }
+
+enum class AnnotationKind { HIGHLIGHT, UNDERLINE, STRIKE_OUT, INK, NOTE, OTHER }
+
+/** An annotation on a page. [index] is its position in the page's list at the time it was read. */
+data class AnnotationInfo(
+    val pageIndex: Int,
+    val index: Int,
+    val kind: AnnotationKind,
+    val bounds: PdfRect,
+    val text: String = "",
+)
+
+/**
+ * Tells listeners which page changed after an edit, undo or redo.
+ * [pageIndex] is null when any page may have changed.
+ */
+data class DocumentChange(val revision: Int, val pageIndex: Int?)
+
+data class UndoState(val canUndo: Boolean = false, val canRedo: Boolean = false)

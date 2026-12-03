@@ -32,10 +32,29 @@ public class TestPdfProvider extends ContentProvider {
         return true;
     }
 
+    /** A writable copy: content://AUTHORITY/rw/NAME, like a file picked in the file manager. */
+    public static Uri writableUri(String name) {
+        return Uri.parse("content://" + AUTHORITY + "/rw/" + name);
+    }
+
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         String name = uri.getLastPathSegment();
+        boolean writable = uri.getPathSegments().size() == 2 && "rw".equals(uri.getPathSegments().get(0));
+        if (writable) {
+            File file = new File(getContext().getFilesDir(), "rw/" + name);
+            if (!file.exists()) copyAsset(name, file);
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
+        }
+        // Like WhatsApp: files can be read but never written.
+        if (mode.contains("w")) throw new SecurityException("Read-only provider");
         File file = new File(getContext().getCacheDir(), name);
+        copyAsset(name, file);
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    private void copyAsset(String name, File file) throws FileNotFoundException {
+        file.getParentFile().mkdirs();
         try (InputStream in = getContext().getAssets().open(name);
              FileOutputStream out = new FileOutputStream(file)) {
             byte[] buffer = new byte[8192];
@@ -44,7 +63,6 @@ public class TestPdfProvider extends ContentProvider {
         } catch (IOException e) {
             throw new FileNotFoundException(name);
         }
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override
@@ -65,8 +83,9 @@ public class TestPdfProvider extends ContentProvider {
     }
 
     @Override
+    /** Deleting a writable file resets it to the original test PDF. */
     public int delete(Uri uri, String selection, String[] selectionArgs) {
-        return 0;
+        return new File(getContext().getFilesDir(), "rw/" + uri.getLastPathSegment()).delete() ? 1 : 0;
     }
 
     @Override

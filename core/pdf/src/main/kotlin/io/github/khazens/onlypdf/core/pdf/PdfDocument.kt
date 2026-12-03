@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
  * background thread. All public functions are safe to call from any thread.
  */
 class PdfDocument internal constructor(
-    private val document: Document,
+    internal val document: Document,
     private val source: Closeable,
     /** Size of every page in points, loaded once when the document is opened. */
     val pageSizes: List<PageSize>,
@@ -104,6 +104,9 @@ class PdfDocument internal constructor(
         }
     }
 
+    /** Adding, removing and saving annotations (notes). */
+    val annotator: PdfAnnotator = PdfAnnotator(this)
+
     /** The table of contents, or an empty list if the document has none. */
     suspend fun outline(): List<OutlineItem> = onWorker(emptyList()) {
         document.loadOutline()?.map { it.toItem() } ?: emptyList()
@@ -164,7 +167,7 @@ class PdfDocument internal constructor(
     suspend fun pageText(pageIndex: Int): String = onWorker("") { textOf(pageIndex).asText() }
 
     /** Runs [block] on the worker thread; returns [fallback] if the document is closed or damaged. */
-    private suspend fun <T> onWorker(fallback: T, block: () -> T): T {
+    internal suspend fun <T> onWorker(fallback: T, block: () -> T): T {
         if (closed) return fallback
         return try {
             withContext(dispatcher) {
@@ -180,6 +183,12 @@ class PdfDocument internal constructor(
     // Cache of the last page's text: selecting by dragging asks for the same page many times.
     private var cachedText: Pair<Int, StructuredText>? = null
 
+    /** Forgets cached page text after an edit. Must run on the worker. */
+    internal fun clearTextCache() {
+        cachedText?.second?.destroy()
+        cachedText = null
+    }
+
     private fun textOf(pageIndex: Int): StructuredText {
         cachedText?.let { (index, text) -> if (index == pageIndex) return text }
         val page = document.loadPage(pageIndex)
@@ -194,7 +203,7 @@ class PdfDocument internal constructor(
     }
 
     /** MuPDF page coordinates may not start at (0, 0); ours always do. */
-    private fun pageOrigin(pageIndex: Int): Point {
+    internal fun pageOrigin(pageIndex: Int): Point {
         val page = document.loadPage(pageIndex)
         return try {
             page.bounds.let { Point(it.x0, it.y0) }
@@ -205,7 +214,7 @@ class PdfDocument internal constructor(
 
     private fun Quad.toPdfRect(pageIndex: Int): PdfRect = toRect().toPdfRect(pageIndex)
 
-    private fun Rect.toPdfRect(pageIndex: Int): PdfRect {
+    internal fun Rect.toPdfRect(pageIndex: Int): PdfRect {
         val origin = pageOrigin(pageIndex)
         return PdfRect(x0 - origin.x, y0 - origin.y, x1 - origin.x, y1 - origin.y)
     }

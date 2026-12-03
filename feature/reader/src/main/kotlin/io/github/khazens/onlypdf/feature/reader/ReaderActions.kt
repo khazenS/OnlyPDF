@@ -27,6 +27,15 @@ internal object ReaderActions {
         context.startActivity(Intent.createChooser(send, null))
     }
 
+    /** Shares a PDF file (with its notes) to another app. */
+    fun sharePdf(context: Context, uri: Uri) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("application/pdf")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(send, null))
+    }
+
     /** Opens web, e-mail and phone links in another app; other link types are ignored. */
     fun openLink(context: Context, uri: String) {
         if (!isSafeExternalLink(uri)) return

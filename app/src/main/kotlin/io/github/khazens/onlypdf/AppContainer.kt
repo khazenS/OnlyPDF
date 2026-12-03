@@ -10,6 +10,9 @@ import io.github.khazens.onlypdf.core.data.ThumbnailStore
 import io.github.khazens.onlypdf.feature.reader.AndroidDocumentSource
 import io.github.khazens.onlypdf.feature.reader.DocumentSource
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
 
@@ -26,4 +29,7 @@ class AppContainer(context: Context) {
     val bookmarks by lazy { BookmarksRepository(database.bookmarkDao()) }
     val settings by lazy { SettingsRepository(appContext.settingsDataStore) }
     val documentSource: DocumentSource by lazy { AndroidDocumentSource(appContext, thumbnails) }
+
+    /** For work that must finish even when a screen closes, like saving notes. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 }

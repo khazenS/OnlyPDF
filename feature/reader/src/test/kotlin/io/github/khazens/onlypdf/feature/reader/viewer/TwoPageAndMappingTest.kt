@@ -108,6 +108,14 @@ class ScreenMappingTest {
     }
 
     @Test
+    fun pointOutsideThePageStillMapsToItsCoordinates() {
+        val viewport = Viewport(layout, height = 1000f)
+        // 2500 px is on page 1, but measured from page 0 it is 250 pt down.
+        assertEquals(PdfPoint(25f, 250f), viewport.screenToPageOf(0, 250f, 2500f))
+        assertEquals(PdfPoint(-5f, 0f), viewport.screenToPageOf(0, -50f, 0f))
+    }
+
+    @Test
     fun pageToScreenIsTheInverse() {
         val viewport = Viewport(layout, height = 1000f).zoomTo(3f, 120f, 80f).scrollBy(50f, 900f)
         val (page, point) = viewport.screenToPage(333f, 444f)!!

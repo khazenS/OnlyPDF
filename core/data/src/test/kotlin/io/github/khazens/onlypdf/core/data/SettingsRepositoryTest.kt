@@ -36,9 +36,16 @@ class SettingsRepositoryTest {
         repo.setPageColorMode(PageColorMode.SEPIA)
         repo.setKeepScreenOn(true)
         repo.setTwoPageView(true)
+        repo.setFingerDrawing(false)
 
         assertEquals(
-            Settings(AppTheme.DARK, PageColorMode.SEPIA, keepScreenOn = true, twoPageView = true),
+            Settings(
+                AppTheme.DARK,
+                PageColorMode.SEPIA,
+                keepScreenOn = true,
+                twoPageView = true,
+                fingerDrawing = false,
+            ),
             repo.settings.first(),
         )
     }

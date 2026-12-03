@@ -32,7 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +69,7 @@ private enum class PanelTab(val label: Int) {
     CONTENTS(R.string.reader_tab_contents),
     PAGES(R.string.reader_tab_pages),
     BOOKMARKS(R.string.reader_tab_bookmarks),
+    NOTES(R.string.reader_tab_notes),
 }
 
 /** Full screen panel with the table of contents, page thumbnails and bookmarks. */
@@ -77,6 +79,7 @@ internal fun NavigationPanel(
     document: PdfDocument,
     currentPage: Int,
     bookmarks: List<Int>,
+    loadAnnotatedPages: suspend () -> List<Pair<Int, Int>>,
     onGoToPage: (Int) -> Unit,
     onRemoveBookmark: (Int) -> Unit,
     onDismiss: () -> Unit,
@@ -107,7 +110,7 @@ internal fun NavigationPanel(
                             }
                         },
                     )
-                    PrimaryTabRow(selectedTabIndex = tab.ordinal) {
+                    PrimaryScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 0.dp) {
                         PanelTab.entries.forEach { entry ->
                             Tab(
                                 selected = entry == tab,
@@ -125,6 +128,7 @@ internal fun NavigationPanel(
                     PanelTab.CONTENTS -> OutlineList(outline, onGoToPage)
                     PanelTab.PAGES -> PageGrid(document.pageCount, currentPage, bookmarks, thumbnails, onGoToPage)
                     PanelTab.BOOKMARKS -> BookmarkList(bookmarks, thumbnails, onGoToPage, onRemoveBookmark)
+                    PanelTab.NOTES -> AnnotatedPageList(loadAnnotatedPages, thumbnails, onGoToPage)
                 }
             }
         }
@@ -224,6 +228,33 @@ private fun BookmarkList(
                         Icon(Icons.Filled.Delete, stringResource(R.string.reader_delete_bookmark))
                     }
                 },
+                modifier = Modifier.clickable { onGoToPage(page) },
+            )
+        }
+    }
+}
+
+/** Pages that have notes, with how many. Loaded when the tab opens. */
+@Composable
+private fun AnnotatedPageList(
+    load: suspend () -> List<Pair<Int, Int>>,
+    thumbnails: ThumbnailCache,
+    onGoToPage: (Int) -> Unit,
+) {
+    val pages by produceState<List<Pair<Int, Int>>?>(null) { value = load() }
+    val list = pages ?: return
+    if (list.isEmpty()) {
+        EmptyMessage(stringResource(R.string.reader_no_notes))
+        return
+    }
+    LazyColumn(Modifier.testTag("notes_list")) {
+        items(list, key = { it.first }) { (page, count) ->
+            ListItem(
+                leadingContent = {
+                    PageThumbnail(page, thumbnails, modifier = Modifier.size(width = 44.dp, height = 60.dp))
+                },
+                headlineContent = { Text(stringResource(R.string.reader_page_n, page + 1)) },
+                supportingContent = { Text(pluralStringResource(R.plurals.reader_notes_on_page, count, count)) },
                 modifier = Modifier.clickable { onGoToPage(page) },
             )
         }

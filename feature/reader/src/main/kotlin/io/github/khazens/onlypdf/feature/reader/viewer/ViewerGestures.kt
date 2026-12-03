@@ -24,7 +24,8 @@ internal suspend fun PointerInputScope.detectViewerGestures(
     onGestureEnd: (velocity: Offset, wasPinch: Boolean) -> Unit,
 ) {
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
+        // A down consumed by the drawing layer (a pen stroke) is not a scroll.
+        val down = awaitFirstDown(requireUnconsumed = true)
         onGestureStart()
         val tracker = VelocityTracker()
         tracker.addPosition(down.uptimeMillis, down.position)
@@ -37,6 +38,8 @@ internal suspend fun PointerInputScope.detectViewerGestures(
             val event = awaitPointerEvent()
             val pressed = event.changes.filter { it.pressed }
             if (pressed.isEmpty()) break
+            // The drawing layer took over (e.g. a pen touched down): stop scrolling.
+            if (event.changes.any { it.isConsumed && it.pressed && !pastSlop }) break
             if (pressed.size > 1) wasPinch = true
 
             val zoom = event.calculateZoom()

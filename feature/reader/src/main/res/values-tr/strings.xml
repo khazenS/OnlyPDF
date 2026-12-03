@@ -51,4 +51,36 @@
     <string name="reader_copied">Kopyalandı</string>
     <string name="reader_clear_selection">Seçimi temizle</string>
     <string name="reader_no_app_for_link">Bu bağlantıyı açabilecek uygulama yok</string>
+    <string name="reader_annotate">Not ve çizim</string>
+    <string name="reader_tool_pen">Kalem</string>
+    <string name="reader_tool_highlighter">Fosforlu kalem</string>
+    <string name="reader_tool_eraser">Silgi</string>
+    <string name="reader_tool_note">Yapışkan not</string>
+    <string name="reader_tool_color">Renk</string>
+    <string name="reader_tool_width">Kalınlık</string>
+    <string name="reader_undo">Geri al</string>
+    <string name="reader_redo">Yinele</string>
+    <string name="reader_done">Bitti</string>
+    <string name="reader_highlight">Vurgula</string>
+    <string name="reader_underline">Altını çiz</string>
+    <string name="reader_strike_out">Üstünü çiz</string>
+    <string name="reader_note_new">Yeni not</string>
+    <string name="reader_note_edit">Not</string>
+    <string name="reader_note_hint">Notunuzu yazın</string>
+    <string name="reader_save">Kaydet</string>
+    <string name="reader_delete">Sil</string>
+    <string name="reader_finger_drawing">Kalem modunda parmakla çiz</string>
+    <string name="reader_stylus_detected">Kalem algılandı: kalem yazarken parmak artık kaydırır. Bunu menüden değiştirebilirsiniz.</string>
+    <string name="reader_not_editable">Not yalnızca PDF dosyalarına eklenebilir.</string>
+    <string name="reader_save_as">Farklı kaydet…</string>
+    <string name="reader_share_pdf">PDF\'i paylaş</string>
+    <string name="reader_saved">Notlar kaydedildi</string>
+    <string name="reader_saved_copy">Bu dosya değiştirilemiyor, notlarınızla birlikte bir kopyası %1$s konumuna kaydedildi</string>
+    <string name="reader_save_failed">Notlar kaydedilemedi</string>
+    <string name="reader_tab_notes">Notlar</string>
+    <string name="reader_no_notes">Bu belgede henüz not yok.</string>
+    <plurals name="reader_notes_on_page">
+        <item quantity="one">%1$d not</item>
+        <item quantity="other">%1$d not</item>
+    </plurals>
 </resources>

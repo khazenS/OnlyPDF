@@ -6,8 +6,8 @@ OnlyPDF opens PDFs from WhatsApp, your browser, a file manager or the system fil
 picker and lets you read them smoothly. It has no ads, no tracking and no
 telemetry, and it does not even request the internet permission.
 
-> Status: early development (phase 2 of the [roadmap](#roadmap) is done).
-> Note taking and cloud sync are next.
+> Status: early development (phase 3 of the [roadmap](#roadmap) is done).
+> Library features and cloud sync are next.
 
 ## Features
 
@@ -28,6 +28,16 @@ telemetry, and it does not even request the internet permission.
 - Tap links inside the PDF: internal links jump to their page, web, e-mail and
   phone links open in the matching app
 - **Two pages side by side** in landscape (optional)
+- **Notes**, saved as standard PDF annotations so other PDF apps show them too:
+  - highlight, underline and strike out selected text
+  - pen and highlighter with color and thickness, low-latency drawing with
+    [androidx.ink](https://developer.android.com/jetpack/androidx/releases/ink)
+  - a stylus writes right away, its eraser tip or side button erases; fingers
+    keep scrolling and zooming (palm rejection)
+  - eraser, sticky notes, undo and redo, and a list of pages with notes
+- Notes are saved automatically when you leave the reader or switch apps.
+  Files that can't be changed (for example from WhatsApp) get a copy with your
+  notes in `Documents/OnlyPDF`. "Save as" and "Share PDF" are in the menu.
 - English and Turkish
 
 ## Privacy
@@ -71,7 +81,7 @@ core/pdf/          MuPDF wrapper: opening, passwords, rendering pages and tiles
 core/data/         Room database (recent files, bookmarks) and DataStore (settings)
 feature/library/   Home screen: recent files, "Open file", theme
 feature/reader/    Reader screen, the zoomable page viewer and its renderer,
-                   search, text selection and links
+                   search, text selection, links and note tools (annotate/)
 testdata/          Copyright-free PDFs for tests
 ```
 
@@ -95,8 +105,8 @@ release. The workflow expects these repository secrets:
 1. **Fast reading** (done)
 2. **Studying** (done): search, text selection, table of contents, page
    thumbnails, bookmarks, two-page view, clickable links
-3. **Notes**: highlight, underline, freehand pen with stylus pressure and palm
-   rejection, sticky notes, undo/redo, saved as standard PDF annotations
+3. **Notes** (done): text markup, pen and highlighter with stylus support,
+   eraser, sticky notes, undo/redo, standard PDF annotations
 4. **Library**: folders, tags, favorites, tabs, split screen, book mode
 5. **Cloud**: Nextcloud (WebDAV) and Google Drive. This phase adds the internet
    permission and will be clearly noted here.

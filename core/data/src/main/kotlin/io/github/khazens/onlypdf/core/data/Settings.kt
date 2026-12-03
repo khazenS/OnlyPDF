@@ -11,4 +11,6 @@ data class Settings(
     val keepScreenOn: Boolean = false,
     /** Show two pages side by side when the screen is wider than tall. */
     val twoPageView: Boolean = false,
+    /** In pen mode, a finger draws too. Turned off once a stylus is used. */
+    val fingerDrawing: Boolean = true,
 )

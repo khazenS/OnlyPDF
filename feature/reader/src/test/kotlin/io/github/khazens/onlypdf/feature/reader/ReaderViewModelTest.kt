@@ -11,9 +11,11 @@ import io.github.khazens.onlypdf.core.data.RecentDocumentsRepository
 import io.github.khazens.onlypdf.core.data.SettingsRepository
 import io.github.khazens.onlypdf.core.data.ThumbnailStore
 import io.github.khazens.onlypdf.core.pdf.OpenResult
+import io.github.khazens.onlypdf.core.pdf.PdfDocument
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -43,6 +45,16 @@ private class FakeSource(vararg results: OpenResult) : DocumentSource {
     override fun saveThumbnail(uri: Uri, bitmap: Bitmap) = Unit
 
     override fun hasThumbnail(uri: Uri) = true
+
+    override fun isWritable(uri: Uri) = false
+
+    override suspend fun save(document: PdfDocument, target: Uri?, displayName: String) = SaveResult.Failed
+
+    override suspend fun saveAs(document: PdfDocument, destination: Uri) = false
+
+    override suspend fun shareableCopy(document: PdfDocument, displayName: String): Uri? = null
+
+    override fun persistPermission(uri: Uri) = false
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -86,6 +98,7 @@ class ReaderViewModelTest {
         recents,
         settings,
         BookmarksRepository(database.bookmarkDao()),
+        appScope = TestScope(dispatcher),
         ioDispatcher = dispatcher,
     )
 
