@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_title">OnlyPDF</string>
+    <string name="library_open_file">Open file</string>
+    <string name="library_recent">Recent files</string>
+    <string name="library_empty_title">No recent files</string>
+    <string name="library_empty_message">Open a PDF here, or use \"Open with\" from WhatsApp, your browser or a file manager.</string>
+    <string name="library_page_of">Page %1$d of %2$d</string>
+    <string name="library_remove">Remove from list</string>
+    <string name="library_more">More options</string>
+    <string name="library_theme">Theme</string>
+    <string name="library_theme_system">System default</string>
+    <string name="library_theme_light">Light</string>
+    <string name="library_theme_dark">Dark</string>
+    <string name="library_close">Close</string>
+    <string name="library_no_picker">No file picker app found on this device.</string>
+</resources>

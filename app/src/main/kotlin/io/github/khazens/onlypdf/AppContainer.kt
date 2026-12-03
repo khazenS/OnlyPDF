@@ -1,0 +1,25 @@
+package io.github.khazens.onlypdf
+
+import android.content.Context
+import androidx.datastore.preferences.preferencesDataStore
+import io.github.khazens.onlypdf.core.data.AppDatabase
+import io.github.khazens.onlypdf.core.data.RecentDocumentsRepository
+import io.github.khazens.onlypdf.core.data.SettingsRepository
+import io.github.khazens.onlypdf.core.data.ThumbnailStore
+import io.github.khazens.onlypdf.feature.reader.AndroidDocumentSource
+import io.github.khazens.onlypdf.feature.reader.DocumentSource
+import java.io.File
+
+private val Context.settingsDataStore by preferencesDataStore(name = "settings")
+
+/** Creates the app's shared objects once. This is our whole dependency injection. */
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    private val database by lazy { AppDatabase.create(appContext) }
+    private val thumbnails = ThumbnailStore(File(appContext.filesDir, "thumbnails"))
+
+    val recentDocuments by lazy { RecentDocumentsRepository(database.recentDocumentDao(), thumbnails) }
+    val settings by lazy { SettingsRepository(appContext.settingsDataStore) }
+    val documentSource: DocumentSource by lazy { AndroidDocumentSource(appContext, thumbnails) }
+}

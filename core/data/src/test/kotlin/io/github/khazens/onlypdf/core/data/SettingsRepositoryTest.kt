@@ -1,0 +1,48 @@
+package io.github.khazens.onlypdf.core.data
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SettingsRepositoryTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private fun TestScope.dataStore() = PreferenceDataStoreFactory.create(
+        scope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        produceFile = { File(tempFolder.root, "settings.preferences_pb") },
+    )
+
+    @Test
+    fun defaultsWhenNothingStored() = runTest {
+        assertEquals(Settings(), SettingsRepository(dataStore()).settings.first())
+    }
+
+    @Test
+    fun changesAreStored() = runTest {
+        val repo = SettingsRepository(dataStore())
+        repo.setTheme(AppTheme.DARK)
+        repo.setPageColorMode(PageColorMode.SEPIA)
+        repo.setKeepScreenOn(true)
+
+        assertEquals(Settings(AppTheme.DARK, PageColorMode.SEPIA, keepScreenOn = true), repo.settings.first())
+    }
+
+    @Test
+    fun unknownStoredValueFallsBackToDefault() = runTest {
+        val store = dataStore()
+        store.edit { it[stringPreferencesKey("theme")] = "NEON" }
+        assertEquals(AppTheme.SYSTEM, SettingsRepository(store).settings.first().theme)
+    }
+}

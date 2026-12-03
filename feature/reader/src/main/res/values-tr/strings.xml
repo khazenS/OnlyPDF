@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_back">Geri</string>
+    <string name="reader_page_indicator">%1$d / %2$d</string>
+    <string name="reader_go_to_page">Sayfaya git</string>
+    <string name="reader_go_to_page_hint">Sayfa (1–%1$d)</string>
+    <string name="reader_go_to_page_invalid">1 ile %1$d arasında bir sayı girin</string>
+    <string name="reader_go">Git</string>
+    <string name="reader_cancel">İptal</string>
+    <string name="reader_page_colors">Sayfa renkleri</string>
+    <string name="reader_color_normal">Normal</string>
+    <string name="reader_color_night">Gece (ters renk)</string>
+    <string name="reader_color_sepia">Sepya</string>
+    <string name="reader_keep_screen_on">Ekranı açık tut</string>
+    <string name="reader_more">Diğer seçenekler</string>
+    <string name="reader_password_title">Parola gerekli</string>
+    <string name="reader_password_message">Bu PDF korumalı. Açmak için parolasını girin.</string>
+    <string name="reader_password_label">Parola</string>
+    <string name="reader_password_wrong">Parola yanlış, tekrar deneyin</string>
+    <string name="reader_password_show">Parolayı göster</string>
+    <string name="reader_password_hide">Parolayı gizle</string>
+    <string name="reader_open">Aç</string>
+    <string name="reader_error_unreadable">Bu dosya açılamıyor. Taşınmış, silinmiş ya da erişim izninin süresi dolmuş olabilir.</string>
+    <string name="reader_error_invalid">Bu dosya bozuk veya bir PDF değil.</string>
+    <string name="reader_error_empty">Bu PDF\'te hiç sayfa yok.</string>
+    <string name="reader_remove_from_recent">Son dosyalardan kaldır</string>
+    <string name="reader_scroll_handle">Hızlı kaydırma</string>
+</resources>

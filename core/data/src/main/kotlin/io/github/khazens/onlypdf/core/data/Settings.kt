@@ -1,0 +1,12 @@
+package io.github.khazens.onlypdf.core.data
+
+enum class AppTheme { SYSTEM, LIGHT, DARK }
+
+/** How page colors are shown while reading. */
+enum class PageColorMode { NORMAL, NIGHT, SEPIA }
+
+data class Settings(
+    val theme: AppTheme = AppTheme.SYSTEM,
+    val pageColorMode: PageColorMode = PageColorMode.NORMAL,
+    val keepScreenOn: Boolean = false,
+)

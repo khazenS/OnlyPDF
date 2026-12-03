@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_title">OnlyPDF</string>
+    <string name="library_open_file">Dosya aç</string>
+    <string name="library_recent">Son dosyalar</string>
+    <string name="library_empty_title">Son dosya yok</string>
+    <string name="library_empty_message">Buradan bir PDF açın ya da WhatsApp, tarayıcı veya dosya yöneticisinde \"Birlikte aç\" seçeneğini kullanın.</string>
+    <string name="library_page_of">Sayfa %1$d / %2$d</string>
+    <string name="library_remove">Listeden kaldır</string>
+    <string name="library_more">Diğer seçenekler</string>
+    <string name="library_theme">Tema</string>
+    <string name="library_theme_system">Sistem varsayılanı</string>
+    <string name="library_theme_light">Açık</string>
+    <string name="library_theme_dark">Koyu</string>
+    <string name="library_close">Kapat</string>
+    <string name="library_no_picker">Bu cihazda dosya seçici uygulama bulunamadı.</string>
+</resources>

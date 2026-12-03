@@ -1,1 +1,101 @@
 # OnlyPDF
+
+A fast, ad-free, open source PDF reader for Android.
+
+OnlyPDF opens PDFs from WhatsApp, your browser, a file manager or the system file
+picker and lets you read them smoothly. It has no ads, no tracking and no
+telemetry, and it does not even request the internet permission.
+
+> Status: early development (Phase 1, fast reading). Note taking, search and
+> cloud sync are on the [roadmap](#roadmap).
+
+## Features
+
+- Appears in **"Open with"** for PDFs shared from other apps
+- Open local files with the system file picker (Nextcloud and Google Drive work
+  there too if their apps are installed)
+- Continuous vertical scrolling, pinch zoom, double tap zoom, fling
+- Sharp text at any zoom level: pages are re-rendered in tiles for the visible area
+- Page indicator, fast scroll handle and "go to page"
+- Recent files with thumbnails; each file remembers its page and zoom
+- Page colors: normal, **night** (inverted) and sepia
+- Full screen reading, optional "keep screen on"
+- Password protected PDFs
+- English and Turkish
+
+## Privacy
+
+OnlyPDF works fully offline. The app has no `INTERNET` permission, no analytics
+and no ads. It does not ask for storage permission either: files are opened
+through Android's Storage Access Framework, so the app only sees the files you
+give it.
+
+## Building
+
+Requirements: JDK 21 and the Android SDK (the build downloads missing SDK
+platforms itself).
+
+```bash
+./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
+./gradlew installDebug           # install on a connected device or emulator
+```
+
+The debug build uses the application id `io.github.khazens.onlypdf.debug`, so it
+can be installed next to a release build.
+
+## Testing
+
+```bash
+./gradlew ktlintCheck            # code style
+./gradlew testDebugUnitTest      # JVM + Robolectric tests, no device needed
+./gradlew verifyRoborazziDebug   # compare UI screenshots with the recorded ones
+./gradlew recordRoborazziDebug   # re-record screenshots after an intended UI change
+./gradlew connectedDebugAndroidTest  # tests on a running emulator or device
+```
+
+The PDFs used by the tests live in [`testdata/`](testdata/) and can be
+regenerated with `testdata/generate.sh`.
+
+## Project structure
+
+```
+app/               Activity, "Open with" handling, screen switching, theme
+core/pdf/          MuPDF wrapper: opening, passwords, rendering pages and tiles
+core/data/         Room database (recent files) and DataStore (settings)
+feature/library/   Home screen: recent files, "Open file", theme
+feature/reader/    Reader screen, the zoomable page viewer and its renderer
+testdata/          Copyright-free PDFs for tests
+```
+
+The app follows a simple MVVM setup with Jetpack Compose, Kotlin coroutines and
+manual dependency injection (`AppContainer`).
+
+## Releases
+
+Pushing a tag such as `v0.1.0` builds a signed APK and attaches it to a GitHub
+release. The workflow expects these repository secrets:
+
+| Secret | Value |
+|---|---|
+| `ONLYPDF_KEYSTORE_BASE64` | The release keystore, base64 encoded |
+| `ONLYPDF_KEYSTORE_PASSWORD` | Keystore password |
+| `ONLYPDF_KEY_ALIAS` | Key alias |
+| `ONLYPDF_KEY_PASSWORD` | Key password |
+
+## Roadmap
+
+1. **Fast reading** (in progress): everything listed under Features
+2. **Studying**: text search, text selection and copy, table of contents, page
+   thumbnails, bookmarks, two-page view on tablets, clickable links
+3. **Notes**: highlight, underline, freehand pen with stylus pressure and palm
+   rejection, sticky notes, undo/redo, saved as standard PDF annotations
+4. **Library**: folders, tags, favorites, tabs, split screen, book mode
+5. **Cloud**: Nextcloud (WebDAV) and Google Drive. This phase adds the internet
+   permission and will be clearly noted here.
+6. Reading statistics and an F-Droid release
+
+## License
+
+OnlyPDF is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+It uses [MuPDF](https://mupdf.com/) by Artifex Software, which is also licensed
+under the AGPL.
