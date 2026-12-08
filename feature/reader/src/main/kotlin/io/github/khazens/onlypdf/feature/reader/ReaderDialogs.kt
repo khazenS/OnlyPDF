@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun PasswordDialog(wrongPassword: Boolean, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
-    var password by rememberSaveable { mutableStateOf("") }
+    // Not saveable: the saved state Bundle may be written to disk.
+    var password by remember { mutableStateOf("") }
     var visible by rememberSaveable { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }

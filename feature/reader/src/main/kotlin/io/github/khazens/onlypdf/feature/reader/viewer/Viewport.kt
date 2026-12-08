@@ -26,8 +26,8 @@ data class Viewport(
     private val maxOffsetX: Float get() = (width * zoom - width).coerceAtLeast(0f)
     private val maxOffsetY: Float get() = (layout.totalHeight * zoom - height).coerceAtLeast(0f)
 
-    /** Page under the vertical center of the screen. */
-    val currentPage: Int get() = layout.pageAt((offsetY + height / 2f) / zoom)
+    /** Page under the center of the screen (see [DocumentLayout.pageAt]). */
+    val currentPage: Int get() = layout.pageAt((offsetX + width / 2f) / zoom, (offsetY + height / 2f) / zoom)
 
     val visiblePages: IntRange get() = layout.pagesBetween(offsetY / zoom, (offsetY + height) / zoom)
 
@@ -122,7 +122,7 @@ data class Viewport(
      */
     fun resized(newLayout: DocumentLayout, newHeight: Float, preferredPage: Int? = null): Viewport {
         val centerY = (offsetY + height / 2f) / zoom
-        val centerPage = layout.pageAt(centerY)
+        val centerPage = layout.pageAt((offsetX + width / 2f) / zoom, centerY)
         val page = preferredPage?.takeIf { layout.rowTop(it) == layout.rowTop(centerPage) } ?: centerPage
         val withinPage = ((centerY - layout.pageTop(page)) / layout.pageHeight(page)).coerceIn(0f, 1f)
         val newCenterY = newLayout.pageTop(page) + withinPage * newLayout.pageHeight(page)

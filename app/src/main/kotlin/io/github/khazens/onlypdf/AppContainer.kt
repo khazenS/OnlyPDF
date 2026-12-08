@@ -1,6 +1,7 @@
 package io.github.khazens.onlypdf
 
 import android.content.Context
+import androidx.core.net.toUri
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.khazens.onlypdf.core.data.AppDatabase
 import io.github.khazens.onlypdf.core.data.BookmarksRepository
@@ -13,6 +14,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
 
@@ -24,12 +26,23 @@ class AppContainer(context: Context) {
     private val thumbnails = ThumbnailStore(File(appContext.filesDir, "thumbnails"))
 
     val recentDocuments by lazy {
-        RecentDocumentsRepository(database.recentDocumentDao(), thumbnails, database.bookmarkDao())
+        RecentDocumentsRepository(
+            database.recentDocumentDao(),
+            thumbnails,
+            database.bookmarkDao(),
+            releasePermission = { appContext.contentResolver.releasePersistedPermission(it.toUri()) },
+        )
     }
     val bookmarks by lazy { BookmarksRepository(database.bookmarkDao()) }
     val settings by lazy { SettingsRepository(appContext.settingsDataStore) }
-    val documentSource: DocumentSource by lazy { AndroidDocumentSource(appContext, thumbnails) }
+    private val androidDocumentSource by lazy { AndroidDocumentSource(appContext, thumbnails) }
+    val documentSource: DocumentSource get() = androidDocumentSource
 
     /** For work that must finish even when a screen closes, like saving notes. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Repairs saves an earlier run was killed in and deletes old temporary files. */
+    fun startUp() {
+        appScope.launch { androidDocumentSource.startUp() }
+    }
 }

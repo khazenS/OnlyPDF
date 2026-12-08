@@ -56,6 +56,10 @@ android {
     sourceSets {
         getByName("androidTest").assets.srcDir(rootProject.file("testdata"))
     }
+    testOptions {
+        // Lets Robolectric read the merged manifest (launch mode, application class).
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {

@@ -193,7 +193,7 @@ private fun RecentItem(document: RecentDocument, thumbnail: File?, onClick: () -
         supportingContent = {
             Text(stringResource(R.string.library_page_of, document.lastPage + 1, document.pageCount))
         },
-        leadingContent = { Thumbnail(thumbnail) },
+        leadingContent = { Thumbnail(thumbnail, version = document.lastOpenedAt) },
         trailingContent = {
             Box {
                 IconButton(onClick = { menuOpen = true }) {
@@ -215,8 +215,9 @@ private fun RecentItem(document: RecentDocument, thumbnail: File?, onClick: () -
 }
 
 @Composable
-private fun Thumbnail(file: File?) {
-    val image by produceState<ImageBitmap?>(null, file, file?.lastModified()) {
+private fun Thumbnail(file: File?, version: Long) {
+    // Reloaded when the entry changes; reading the file date here would touch the disk on every recomposition.
+    val image by produceState<ImageBitmap?>(null, file, version) {
         value = withContext(Dispatchers.IO) {
             file?.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
         }

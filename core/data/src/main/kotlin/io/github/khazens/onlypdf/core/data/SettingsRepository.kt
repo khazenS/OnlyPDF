@@ -17,6 +17,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             keepScreenOn = prefs[KEEP_SCREEN_ON] ?: false,
             twoPageView = prefs[TWO_PAGE_VIEW] ?: false,
             fingerDrawing = prefs[FINGER_DRAWING] ?: true,
+            stylusSeen = prefs[STYLUS_SEEN] ?: false,
         )
     }
 
@@ -40,12 +41,29 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[FINGER_DRAWING] = enabled }
     }
 
+    /**
+     * Turns finger drawing off the first time a stylus is ever used (palm
+     * rejection). Returns true only when that happened now, so the user is told once.
+     */
+    suspend fun onStylusUsed(): Boolean {
+        var turnedOff = false
+        dataStore.edit {
+            if (it[STYLUS_SEEN] != true) {
+                it[STYLUS_SEEN] = true
+                turnedOff = it[FINGER_DRAWING] ?: true
+                it[FINGER_DRAWING] = false
+            }
+        }
+        return turnedOff
+    }
+
     private companion object {
         val THEME = stringPreferencesKey("theme")
         val PAGE_COLOR_MODE = stringPreferencesKey("page_color_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val TWO_PAGE_VIEW = booleanPreferencesKey("two_page_view")
         val FINGER_DRAWING = booleanPreferencesKey("finger_drawing")
+        val STYLUS_SEEN = booleanPreferencesKey("stylus_seen")
 
         /** Falls back to [default] when a stored value is unknown (e.g. after a downgrade). */
         inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =

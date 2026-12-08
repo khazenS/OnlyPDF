@@ -1,11 +1,17 @@
 package io.github.khazens.onlypdf.core.pdf
 
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** Editing notes in a document. [PdfAnnotator] implements it; tests can fake it. */
 interface AnnotationEditor {
     val isEditable: Boolean
-    val changes: StateFlow<DocumentChange>
+
+    /** Every edit, undo and redo, in order (none are merged), the latest replayed to new collectors. */
+    val changes: SharedFlow<DocumentChange>
+
+    /** The revision of the latest change. */
+    val revision: Int
     val undoState: StateFlow<UndoState>
     val hasUnsavedChanges: Boolean
 

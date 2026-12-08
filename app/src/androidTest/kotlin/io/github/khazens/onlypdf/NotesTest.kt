@@ -1,6 +1,7 @@
 package io.github.khazens.onlypdf
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -171,5 +173,74 @@ class NotesTest {
         val note = annotationsIn(writable).single()
         assertEquals(AnnotationKind.NOTE, note.kind)
         assertEquals("Sınavda çıkar", note.text)
+    }
+
+    private fun viewIntent(uri: Uri) = Intent(Intent.ACTION_VIEW, uri)
+        .setClassName(context, MainActivity::class.java.name)
+        .addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+
+    /** Draws a line and gives the stroke a moment to reach the document. */
+    private fun drawLineAndWait() {
+        drawLine()
+        Thread.sleep(500)
+    }
+
+    @Test
+    fun providerThatRejectsTruncateModeStillGetsTheNotes() {
+        val uri = TestPdfProvider.noTruncateUri("small.pdf")
+        context.contentResolver.delete(uri, null, null)
+        open(uri).use {
+            enterPenMode()
+            drawLine()
+            done()
+            waitFor("Notes saved")
+        }
+        assertEquals(listOf(AnnotationKind.INK), annotationsIn(uri).map { it.kind })
+    }
+
+    @Test
+    fun openingAnotherFileSavesNotesOfTheCurrentOneFirst() {
+        open(writable).use { scenario ->
+            enterPenMode()
+            drawLineAndWait()
+            // "Open with" from another app while notes are unsaved.
+            context.startActivity(viewIntent(TestPdfProvider.uri("turkish.pdf")))
+            waitFor("1 / 2")
+            waitForAnnotations(writable, 1)
+            // One window: the running activity got the new document.
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+        }
+    }
+
+    @Test
+    fun openingTheSameFileAgainKeepsTheReaderAndItsNotes() {
+        open(writable).use {
+            enterPenMode()
+            drawLineAndWait()
+            context.startActivity(viewIntent(writable))
+            compose.waitForIdle()
+            // Still the same reader: note mode is on and the stroke is still there to save.
+            compose.onNode(hasTestTag("annotation_toolbar")).assertExists()
+            done()
+            waitFor("Notes saved")
+        }
+        assertEquals(1, annotationsIn(writable).size)
+    }
+
+    @Test
+    fun rotationDoesNotSave() {
+        open(writable).use { scenario ->
+            enterPenMode()
+            drawLineAndWait()
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            compose.waitForIdle()
+            Thread.sleep(1_000)
+            assertTrue("Rotation must not write the file", annotationsIn(writable).isEmpty())
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
     }
 }

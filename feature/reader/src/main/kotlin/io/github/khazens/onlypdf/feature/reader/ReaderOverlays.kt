@@ -46,11 +46,12 @@ fun PageIndicator(page: Int, pageCount: Int, modifier: Modifier = Modifier) {
 
 /**
  * A thumb on the right edge that can be dragged to jump through long documents.
- * [fraction] is the scroll position from 0 to 1.
+ * [fraction] gives the scroll position from 0 to 1. It is a function so that it
+ * is only read when placing the thumb, which keeps scrolling from recomposing.
  */
 @Composable
 fun FastScrollHandle(
-    fraction: Float,
+    fraction: () -> Float,
     onScrollTo: (Float) -> Unit,
     modifier: Modifier = Modifier,
     onDragStateChanged: (Boolean) -> Unit = {},
@@ -62,13 +63,12 @@ fun FastScrollHandle(
     BoxWithConstraints(modifier.fillMaxHeight().width(32.dp)) {
         val trackPx = with(LocalDensity.current) { (maxHeight - thumbHeight).toPx() }.coerceAtLeast(1f)
         var dragY by remember { mutableFloatStateOf(0f) }
-        val thumbY = fraction.coerceIn(0f, 1f) * trackPx
 
         // The touch area is the full width; only a thin bar is drawn.
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(0, thumbY.roundToInt()) }
+                .offset { IntOffset(0, (currentFraction().coerceIn(0f, 1f) * trackPx).roundToInt()) }
                 .size(width = 32.dp, height = thumbHeight)
                 .semantics { contentDescription = description }
                 .testTag("fast_scroll_handle")
@@ -79,7 +79,7 @@ fun FastScrollHandle(
                         onScrollTo(dragY / trackPx)
                     },
                     onDragStarted = {
-                        dragY = currentFraction * trackPx
+                        dragY = currentFraction() * trackPx
                         onDragStateChanged(true)
                     },
                     onDragStopped = { onDragStateChanged(false) },

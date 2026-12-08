@@ -8,6 +8,8 @@ import io.github.khazens.onlypdf.core.pdf.MarkupStyle
 import io.github.khazens.onlypdf.core.pdf.PdfPoint
 import io.github.khazens.onlypdf.core.pdf.TextSelection
 import io.github.khazens.onlypdf.feature.reader.viewer.InkPreview
+import kotlin.math.ceil
+import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,6 +58,8 @@ class AnnotationController(private val editor: AnnotationEditor, private val sco
     val undoState = editor.undoState
     val isEditable: Boolean get() = editor.isEditable
 
+    /** Eraser touches waiting to be looked up, oldest first. Only used on the main thread. */
+    private val pendingErase = ArrayDeque<Triple<Int, PdfPoint, Float>>()
     private var eraseJob: Job? = null
 
     fun setTool(tool: AnnotationTool?) = _state.update { it.copy(tool = tool) }
@@ -64,29 +68,57 @@ class AnnotationController(private val editor: AnnotationEditor, private val sco
         if (tool == AnnotationTool.HIGHLIGHTER) it.copy(highlighter = style) else it.copy(pen = style)
     }
 
-    /** Saves a finished pen or highlighter stroke. Single points become a dot. */
-    fun addStroke(page: Int, points: List<PdfPoint>, style: PenStyle) {
-        if (points.isEmpty()) return
-        val line = if (points.size == 1) listOf(points[0], points[0]) else points
-        val preview = InkPreview(page, line, Color(style.color), style.width)
-        _previews.update { it + preview }
+    /**
+     * Saves a finished pen or highlighter stroke as one annotation. A stroke
+     * that left the page and came back has several [lines]. Single points become a dot.
+     */
+    fun addStroke(page: Int, lines: List<List<PdfPoint>>, style: PenStyle) {
+        val ink = lines.filter { it.isNotEmpty() }.map { if (it.size == 1) listOf(it[0], it[0]) else it }
+        if (ink.isEmpty()) return
+        val previews = ink.map { InkPreview(page, it, Color(style.color), style.width) }
+        _previews.update { it + previews }
         scope.launch {
-            val added = editor.addInk(page, listOf(line), style.color, style.width)
-            val revision = editor.changes.value.revision
+            val added = editor.addInk(page, ink, style.color, style.width)
+            val revision = editor.revision
             _previews.update { list ->
-                if (added) list.map { if (it === preview) it.copy(revision = revision) else it } else list - preview
+                if (added) {
+                    list.map { preview ->
+                        if (previews.any { it === preview }) preview.copy(revision = revision) else preview
+                    }
+                } else {
+                    list.filterNot { preview -> previews.any { it === preview } }
+                }
             }
             // The viewer hides the preview once the page shows the stroke; this only frees memory.
             delay(PREVIEW_LIFETIME_MS)
-            _previews.update { list -> list.filterNot { it.page == page && it.points === line } }
+            _previews.update { list -> list.filterNot { preview -> ink.any { it === preview.points } } }
         }
     }
 
-    /** Deletes the annotation under [point]. Calls made while one is still running are skipped. */
+    /**
+     * Deletes the annotation under [point]. Touches that arrive while earlier
+     * ones are still being looked up wait their turn, so a fast swipe misses nothing.
+     */
     fun eraseAt(page: Int, point: PdfPoint, tolerance: Float) {
+        pendingErase.addLast(Triple(page, point, tolerance))
         if (eraseJob?.isActive == true) return
         eraseJob = scope.launch {
-            editor.annotationAt(page, point, tolerance)?.let { editor.delete(it) }
+            while (true) {
+                val (pageIndex, at, reach) = pendingErase.removeFirstOrNull() ?: break
+                editor.annotationAt(pageIndex, at, reach)?.let { editor.delete(it) }
+            }
+        }
+    }
+
+    /**
+     * Erases along the line from [from] to [to], so a fast swipe also erases
+     * strokes between two touch points.
+     */
+    fun eraseAlong(page: Int, from: PdfPoint, to: PdfPoint, tolerance: Float) {
+        val steps = ceil(hypot(to.x - from.x, to.y - from.y) / tolerance).toInt().coerceAtLeast(1)
+        for (i in 1..steps) {
+            val t = i.toFloat() / steps
+            eraseAt(page, PdfPoint(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t), tolerance)
         }
     }
 

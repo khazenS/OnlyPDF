@@ -2,13 +2,16 @@ package io.github.khazens.onlypdf.feature.reader.viewer
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.util.Log
 import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import io.github.khazens.onlypdf.core.pdf.PdfDocument
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -16,6 +19,7 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,19 +33,33 @@ import kotlinx.coroutines.withContext
  * Call [update] whenever the viewport changes; it starts the renders that are
  * needed and cancels the ones that are no longer visible. Must be used from
  * the main thread.
+ *
+ * Bitmaps belong to one layout scale ([DocumentLayout.baseScale]). When it
+ * changes (rotation, two-page view) tiles are dropped and bases are re-rendered.
  */
 internal class PageRenderer(
-    private val document: PdfDocument,
     private val scope: CoroutineScope,
     private val maxCacheBytes: Int = defaultCacheBytes(),
+    /** Draws part of a page into a bitmap, like [io.github.khazens.onlypdf.core.pdf.PdfDocument.renderInto]. */
+    private val renderPage: suspend (page: Int, bitmap: Bitmap, scale: Float, left: Int, top: Int) -> Boolean,
 ) {
     /** [zoomKey] is 0 for base bitmaps and the rounded zoom for tiles. */
     data class Key(val page: Int, val zoomKey: Int, val tileX: Int = 0, val tileY: Int = 0)
 
+    /** Number of cached tiles per zoom key, to find a fallback zoom level quickly. */
+    private val tileCounts = HashMap<Int, Int>()
+
     private val cache = object : LruCache<Key, Bitmap>(maxCacheBytes) {
         override fun sizeOf(key: Key, value: Bitmap): Int = value.byteCount
+
+        override fun entryRemoved(evicted: Boolean, key: Key, oldValue: Bitmap, newValue: Bitmap?) {
+            if (key.zoomKey != BASE) countTile(key.zoomKey, -1)
+        }
     }
     private val jobs = HashMap<Key, Job>()
+
+    /** Layout scale the cached bitmaps were rendered for. */
+    private var scale = 0f
 
     /**
      * Bitmaps of pages that were edited. They are still drawn until the new
@@ -59,7 +77,29 @@ internal class PageRenderer(
 
     fun base(page: Int): Bitmap? = cache.get(Key(page, BASE)) ?: stale[Key(page, BASE)]
 
-    fun tile(key: Key): Bitmap? = cache.get(key) ?: stale[key]
+    /** A tile, or null if it is not ready or was rendered for another layout than [layout]. */
+    fun tile(key: Key, layout: DocumentLayout): Bitmap? =
+        if (layout.baseScale != scale) null else cache.get(key) ?: stale[key]
+
+    /**
+     * Zoom key of the cached tiles closest to [zoomKey]. They are drawn while the
+     * tiles of [zoomKey] are still rendering, e.g. right after a pinch, so the page
+     * does not turn blurry in between. Much sharper levels are skipped: they
+     * would need many small tiles to cover the screen.
+     */
+    fun fallbackZoomKey(zoomKey: Int): Int? {
+        var best: Int? = null
+        var bestDistance = Float.MAX_VALUE
+        for (key in tileCounts.keys) {
+            if (key == zoomKey || key > zoomKey * 2) continue
+            val distance = abs(ln(key.toFloat() / zoomKey))
+            if (distance < bestDistance) {
+                best = key
+                bestDistance = distance
+            }
+        }
+        return best
+    }
 
     /** True once the base bitmap of [page] includes all edits up to [revision]. */
     fun isShowing(page: Int, revision: Int): Boolean = (shownRevision[page] ?: 0) >= revision
@@ -78,6 +118,10 @@ internal class PageRenderer(
 
     fun update(viewport: Viewport, zooming: Boolean) {
         val layout = viewport.layout
+        if (layout.baseScale != scale) {
+            onScaleChanged()
+            scale = layout.baseScale
+        }
         // Leave headroom so new bitmaps never push out ones that are still needed.
         val needed = neededKeys(viewport, zooming, budgetBytes = (maxCacheBytes * 0.8f).toLong())
 
@@ -89,9 +133,19 @@ internal class PageRenderer(
             if (key in jobs || cache.get(key) != null) continue
             val revision = latestRevision
             jobs[key] = scope.launch {
-                val bitmap = render(key, layout)
-                jobs.remove(key)
-                if (bitmap != null) {
+                val bitmap = try {
+                    render(key, layout)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // A broken page must not take the app down; it just stays blank.
+                    Log.w(TAG, "Could not render $key", e)
+                    null
+                }
+                // A newer job may have replaced this one; leave that one alone.
+                if (jobs[key] === coroutineContext.job) jobs.remove(key)
+                if (bitmap != null && layout.baseScale == scale) {
+                    if (key.zoomKey != BASE) countTile(key.zoomKey, +1)
                     cache.put(key, bitmap)
                     stale.remove(key)
                     if (key.zoomKey == BASE) shownRevision[key.page] = maxOf(shownRevision[key.page] ?: 0, revision)
@@ -106,6 +160,25 @@ internal class PageRenderer(
         jobs.clear()
         cache.evictAll()
         stale.clear()
+    }
+
+    /**
+     * Bases still show the right page, only less or more sharp, so they stay as
+     * placeholders until re-rendered. Tiles would land in the wrong place.
+     */
+    private fun onScaleChanged() {
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        cache.snapshot().keys.forEach { key ->
+            val bitmap = cache.remove(key)
+            if (bitmap != null && key.zoomKey == BASE) stale[key] = bitmap
+        }
+        stale.keys.removeAll { it.zoomKey != BASE }
+    }
+
+    private fun countTile(zoomKey: Int, delta: Int) {
+        val count = (tileCounts[zoomKey] ?: 0) + delta
+        if (count > 0) tileCounts[zoomKey] = count else tileCounts.remove(zoomKey)
     }
 
     private suspend fun render(key: Key, layout: DocumentLayout): Bitmap? {
@@ -127,11 +200,12 @@ internal class PageRenderer(
         val bitmap = withContext(Dispatchers.Default) {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
         }
-        val ok = document.renderInto(key.page, bitmap, layout.baseScale * zoom, left, top)
+        val ok = renderPage(key.page, bitmap, layout.baseScale * zoom, left, top)
         return if (ok) bitmap else null
     }
 
     companion object {
+        private const val TAG = "PageRenderer"
         const val TILE_SIZE = 512
 
         /** Tiles are used once the screen needs this much more detail than the base has. */
@@ -140,7 +214,7 @@ internal class PageRenderer(
         /** About 10 MB per base bitmap. */
         const val MAX_BASE_PIXELS = 2_500_000f
         private const val BASE = 0
-        private const val ZOOM_KEY_SCALE = 100f
+        const val ZOOM_KEY_SCALE = 100f
 
         /** Zoom the base bitmap of [page] is rendered at: 1, or less for very large pages. */
         fun baseZoom(layout: DocumentLayout, page: Int): Float {
@@ -182,11 +256,13 @@ internal class PageRenderer(
 
         fun zoomKey(zoom: Float): Int = (zoom * ZOOM_KEY_SCALE).roundToInt()
 
-        /** Tiles of [page] that are on screen at the viewport's zoom. */
-        fun visibleTiles(viewport: Viewport, page: Int): List<Key> {
+        /**
+         * Tiles of [page] that are on screen, rendered at [zoomKey] (by default the
+         * viewport's own zoom; another one for the fallback tiles).
+         */
+        fun visibleTiles(viewport: Viewport, page: Int, zoomKey: Int = zoomKey(viewport.zoom)): List<Key> {
             val layout = viewport.layout
             val zoom = viewport.zoom
-            val zoomKey = zoomKey(zoom)
             // Render at the rounded zoom so tiles line up with their key.
             val tileZoom = zoomKey / ZOOM_KEY_SCALE
             val pageLeft = layout.pageLeft(page) * zoom - viewport.offsetX

@@ -10,6 +10,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -55,5 +57,19 @@ class SettingsRepositoryTest {
         val store = dataStore()
         store.edit { it[stringPreferencesKey("theme")] = "NEON" }
         assertEquals(AppTheme.SYSTEM, SettingsRepository(store).settings.first().theme)
+    }
+
+    @Test
+    fun firstStylusTurnsFingerDrawingOffOnlyOnce() = runTest {
+        val repo = SettingsRepository(dataStore())
+        assertTrue(repo.onStylusUsed())
+        assertFalse(repo.settings.first().fingerDrawing)
+
+        // The user turns it back on; later stylus use leaves it on.
+        repo.setFingerDrawing(true)
+        assertFalse(repo.onStylusUsed())
+        assertFalse(repo.onStylusUsed())
+        assertTrue(repo.settings.first().fingerDrawing)
+        assertTrue(repo.settings.first().stylusSeen)
     }
 }

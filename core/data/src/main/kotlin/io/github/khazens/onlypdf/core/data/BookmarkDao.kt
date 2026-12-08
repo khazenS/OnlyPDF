@@ -20,4 +20,8 @@ interface BookmarkDao {
 
     @Query("DELETE FROM bookmarks WHERE documentUri = :uri")
     suspend fun deleteAll(uri: String)
+
+    /** Moves bookmarks of [from] to [to]; pages [to] already has stay as they are. */
+    @Query("UPDATE OR IGNORE bookmarks SET documentUri = :to WHERE documentUri = :from")
+    suspend fun move(from: String, to: String)
 }

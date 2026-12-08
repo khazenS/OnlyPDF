@@ -35,8 +35,12 @@ class MainViewModel(private val savedState: SavedStateHandle) : ViewModel() {
             }
         }
 
+    /**
+     * Shows [document]. A different open document is closed first, which saves its
+     * notes (see ReaderViewModel.onCleared). The same document just stays open.
+     */
     fun open(document: OpenDocument) {
-        clearReader()
+        if (openDocument?.uri != document.uri) clearReader()
         openDocument = document
         savedState[KEY_URI] = document.uri.toString()
         savedState[KEY_CAN_REOPEN] = document.canReopen

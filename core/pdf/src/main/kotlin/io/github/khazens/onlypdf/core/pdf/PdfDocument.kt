@@ -2,6 +2,7 @@ package io.github.khazens.onlypdf.core.pdf
 
 import android.graphics.Bitmap
 import com.artifex.mupdf.fitz.Cookie
+import com.artifex.mupdf.fitz.DisplayList
 import com.artifex.mupdf.fitz.Document
 import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.Outline
@@ -13,10 +14,14 @@ import com.artifex.mupdf.fitz.android.AndroidDrawDevice
 import java.io.Closeable
 import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -54,8 +59,24 @@ class PdfDocument internal constructor(
         require(pageIndex in 0 until pageCount) { "Page $pageIndex out of range 0 until $pageCount" }
         require(bitmap.config == Bitmap.Config.ARGB_8888) { "Bitmap must be ARGB_8888" }
         if (closed) return false
+        val abort = RenderAbort()
         return try {
-            renderOnWorker(pageIndex, bitmap, scale, left, top)
+            coroutineScope {
+                // Stops MuPDF early when the caller no longer needs this render (e.g. a
+                // tile that scrolled away), so the worker is free for the next one.
+                val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        abort.abort()
+                    }
+                }
+                try {
+                    renderOnWorker(pageIndex, bitmap, scale, left, top, abort)
+                } finally {
+                    watcher.cancel()
+                }
+            }
         } catch (e: CancellationException) {
             // The worker rejects new tasks once the document is closed. Only a real
             // cancellation of the caller should propagate.
@@ -63,30 +84,60 @@ class PdfDocument internal constructor(
         }
     }
 
-    private suspend fun renderOnWorker(pageIndex: Int, bitmap: Bitmap, scale: Float, left: Int, top: Int): Boolean =
-        withContext(dispatcher) {
-            if (closed) return@withContext false
-            ensureActive()
-            val page = try {
-                document.loadPage(pageIndex)
-            } catch (e: RuntimeException) {
-                // MuPDF reports damaged pages as RuntimeException.
-                return@withContext false
-            }
-            val device = AndroidDrawDevice(bitmap, left, top)
-            val cookie = Cookie()
-            try {
-                page.run(device, Matrix(scale), cookie)
-                device.close()
-                true
-            } catch (e: RuntimeException) {
-                false
-            } finally {
-                device.destroy()
-                cookie.destroy()
-                page.destroy()
-            }
+    private suspend fun renderOnWorker(
+        pageIndex: Int,
+        bitmap: Bitmap,
+        scale: Float,
+        left: Int,
+        top: Int,
+        abort: RenderAbort,
+    ): Boolean = withContext(dispatcher) {
+        if (closed || abort.aborted) return@withContext false
+        ensureActive()
+        val cookie = abort.start()
+        var device: AndroidDrawDevice? = null
+        try {
+            val list = displayListOf(pageIndex)
+            device = AndroidDrawDevice(bitmap, left, top)
+            // Only the part of the page inside the bitmap is drawn (device pixels).
+            val right = left + bitmap.width
+            val bottom = top + bitmap.height
+            val area = Rect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+            list.run(device, Matrix(scale), area, cookie)
+            device.close()
+            // An aborted run returns normally but leaves the bitmap half drawn.
+            !abort.aborted
+        } catch (e: RuntimeException) {
+            // MuPDF reports damaged pages as RuntimeException.
+            false
+        } finally {
+            device?.destroy()
+            abort.finish()
         }
+    }
+
+    // Recorded drawing commands of recently drawn pages (worker thread only). Drawing
+    // a tile from them skips parsing the page's content again, which is what makes
+    // zoomed-in tiles of dense pages slow. Most recently used last.
+    private val displayLists = object : LinkedHashMap<Int, DisplayList>(MAX_DISPLAY_LISTS + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, DisplayList>): Boolean {
+            if (size <= MAX_DISPLAY_LISTS) return false
+            eldest.value.destroy()
+            return true
+        }
+    }
+
+    private fun displayListOf(pageIndex: Int): DisplayList {
+        displayLists[pageIndex]?.let { return it }
+        val page = document.loadPage(pageIndex)
+        val list = try {
+            page.toDisplayList()
+        } finally {
+            page.destroy()
+        }
+        displayLists[pageIndex] = list
+        return list
+    }
 
     /** Renders a whole page so that it is [widthPx] pixels wide. */
     suspend fun renderPage(pageIndex: Int, widthPx: Int): Bitmap? {
@@ -183,10 +234,15 @@ class PdfDocument internal constructor(
     // Cache of the last page's text: selecting by dragging asks for the same page many times.
     private var cachedText: Pair<Int, StructuredText>? = null
 
-    /** Forgets cached page text after an edit. Must run on the worker. */
+    /**
+     * Forgets cached page text and recorded drawings after an edit, so new
+     * annotations show up. Must run on the worker.
+     */
     internal fun clearTextCache() {
         cachedText?.second?.destroy()
         cachedText = null
+        displayLists.values.forEach { it.destroy() }
+        displayLists.clear()
     }
 
     private fun textOf(pageIndex: Int): StructuredText {
@@ -202,10 +258,13 @@ class PdfDocument internal constructor(
         return text
     }
 
-    /** MuPDF page coordinates may not start at (0, 0); ours always do. */
-    internal fun pageOrigin(pageIndex: Int): Point {
+    // Page origins never change (annotations do not move the page box). Worker thread only.
+    private val origins = HashMap<Int, Point>()
+
+    /** MuPDF page coordinates may not start at (0, 0); ours always do. Must run on the worker. */
+    internal fun pageOrigin(pageIndex: Int): Point = origins.getOrPut(pageIndex) {
         val page = document.loadPage(pageIndex)
-        return try {
+        try {
             page.bounds.let { Point(it.x0, it.y0) }
         } finally {
             page.destroy()
@@ -228,12 +287,46 @@ class PdfDocument internal constructor(
         return OutlineItem(title.orEmpty().trim(), page, down?.map { it.toItem() } ?: emptyList())
     }
 
+    /**
+     * Lets a cancelled caller stop a running render. MuPDF's cookie is made for
+     * this: abort() only sets a flag that the drawing code checks, so it is the
+     * one MuPDF call made from another thread. The lock makes sure the cookie is
+     * never aborted after the worker destroyed it.
+     */
+    private class RenderAbort {
+        private var cookie: Cookie? = null
+
+        @Volatile
+        var aborted = false
+            private set
+
+        @Synchronized
+        fun start(): Cookie = Cookie().also { cookie = it }
+
+        @Synchronized
+        fun abort() {
+            aborted = true
+            cookie?.abort()
+        }
+
+        @Synchronized
+        fun finish() {
+            cookie?.destroy()
+            cookie = null
+        }
+    }
+
+    private companion object {
+        /** Enough for the visible pages; each list holds one page's parsed drawing commands. */
+        const val MAX_DISPLAY_LISTS = 4
+    }
+
     /** Releases native memory. Waits for any running render to finish first. */
     override fun close() {
         if (closed) return
         closed = true
         executor.execute {
-            cachedText?.second?.destroy()
+            clearTextCache()
             document.destroy()
             source.close()
         }

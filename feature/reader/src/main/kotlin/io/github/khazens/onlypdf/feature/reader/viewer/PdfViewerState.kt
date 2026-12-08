@@ -6,6 +6,7 @@ import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,7 +14,10 @@ import androidx.compose.ui.geometry.Offset
 import io.github.khazens.onlypdf.core.pdf.PageSize
 import io.github.khazens.onlypdf.core.pdf.PdfRect
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /**
@@ -35,15 +39,23 @@ class PdfViewerState(
     var isZooming: Boolean by mutableStateOf(false)
         internal set
 
-    /** True while the user's finger is on the screen or a fling is running. */
-    var isScrolling: Boolean by mutableStateOf(false)
-        internal set
+    /** True while the user drags or pinches (past the touch slop, so not for taps). */
+    internal var isTouching: Boolean by mutableStateOf(false)
+
+    private var isFlinging: Boolean by mutableStateOf(false)
+
+    /** True while the user is dragging or pinching, or a fling is running. */
+    val isScrolling: Boolean get() = isTouching || isFlinging
 
     val pageCount: Int get() = pageSizes.size
 
     private var singlePage: Int? = null
 
-    val currentPage: Int get() = viewport?.currentPage ?: initialPage
+    // Derived so that readers are only notified when the page changes, not on
+    // every scrolled pixel.
+    private val currentPageState = derivedStateOf { viewport?.currentPage ?: initialPage }
+
+    val currentPage: Int get() = currentPageState.value
 
     val zoom: Float get() = viewport?.zoom ?: initialZoom
 
@@ -103,53 +115,105 @@ class PdfViewerState(
     }
 
     private var flingJob: Job? = null
+    private var zoomJob: Job? = null
 
-    /** Continues a scroll with the finger's velocity (pixels per second). */
-    internal fun startFling(scope: CoroutineScope, velocity: Offset, decay: DecayAnimationSpec<Float>) {
-        flingJob?.cancel()
-        flingJob = scope.launch { fling(velocity, decay) }
+    /**
+     * Continues a scroll with the finger's velocity (pixels per second), limited
+     * to [maxVelocity].
+     */
+    internal fun startFling(
+        scope: CoroutineScope,
+        velocity: Offset,
+        decay: DecayAnimationSpec<Float>,
+        maxVelocity: Float = Float.MAX_VALUE,
+    ) {
+        stopFling()
+        val clamped = clampVelocity(velocity, maxVelocity)
+        if (clamped.getDistance() < 1f) return
+        isFlinging = true
+        // Started lazily so that flingJob is set before the fling can finish.
+        val job = scope.launch(start = CoroutineStart.LAZY) { fling(clamped, decay) }
+        flingJob = job
+        job.start()
     }
 
-    internal fun stopFling() {
+    /** Stops a running fling. Returns true if there was one, e.g. so the touch that stopped it is no tap. */
+    internal fun stopFling(): Boolean {
+        val wasFlinging = flingJob?.isActive == true
         flingJob?.cancel()
         flingJob = null
+        isFlinging = false
+        return wasFlinging
     }
 
     private suspend fun fling(velocity: Offset, decay: DecayAnimationSpec<Float>) {
-        isScrolling = true
+        val job = currentCoroutineContext().job
         try {
             var lastX = 0f
             var lastY = 0f
             val speed = velocity.getDistance()
-            if (speed < 1f) return
             // Animate the travelled distance along the fling direction.
             AnimationState(0f, speed).animateDecay(decay) {
                 val travelled = value
                 val x = -velocity.x / speed * travelled
                 val y = -velocity.y / speed * travelled
+                val dx = x - lastX
+                val dy = y - lastY
                 val before = viewport
-                scrollBy(x - lastX, y - lastY)
+                scrollBy(dx, dy)
                 lastX = x
                 lastY = y
-                if (viewport == before) cancelAnimation() // hit an edge
+                // Hit an edge. The first frame does not move at all, so it does not count.
+                if ((dx != 0f || dy != 0f) && viewport == before) cancelAnimation()
             }
         } finally {
-            isScrolling = false
+            // A cancelled fling must not reset the state of a newer fling or touch.
+            if (flingJob === job) {
+                flingJob = null
+                isFlinging = false
+            }
         }
     }
 
-    /** Double tap: zoom in around [focus], or back to fit width if already zoomed. */
-    internal suspend fun toggleZoom(focus: Offset) {
+    /**
+     * Double tap: zoom in around [focus], or back to fit width if already zoomed.
+     * A running zoom animation is replaced.
+     */
+    internal fun toggleZoom(scope: CoroutineScope, focus: Offset) {
+        stopZoomAnimation()
         val start = viewport ?: return
         val target = if (start.zoom > Viewport.MIN_ZOOM + 0.05f) Viewport.MIN_ZOOM else Viewport.DOUBLE_TAP_ZOOM
         isZooming = true
-        try {
-            val animatable = Animatable(start.zoom)
-            animatable.animateTo(target, tween(durationMillis = 250)) {
-                viewport = viewport?.zoomTo(value, focus.x, focus.y)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                Animatable(start.zoom).animateTo(target, tween(durationMillis = 250)) {
+                    viewport = viewport?.zoomTo(value, focus.x, focus.y)
+                }
+            } finally {
+                // A replaced animation must not end the zoom state of the new one.
+                if (zoomJob === coroutineContext.job) {
+                    zoomJob = null
+                    isZooming = false
+                }
             }
-        } finally {
-            isZooming = false
+        }
+        zoomJob = job
+        job.start()
+    }
+
+    /** Stops a double-tap zoom animation, e.g. when a new gesture starts. */
+    internal fun stopZoomAnimation() {
+        val job = zoomJob ?: return
+        job.cancel()
+        zoomJob = null
+        isZooming = false
+    }
+
+    internal companion object {
+        /** [velocity] with its speed limited to [max], keeping the direction. */
+        fun clampVelocity(velocity: Offset, max: Float): Offset {
+            val speed = velocity.getDistance()
+            return if (speed > max && speed > 0f) velocity * (max / speed) else velocity
         }
     }
 }

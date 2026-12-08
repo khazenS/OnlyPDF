@@ -4,6 +4,10 @@ import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,7 +47,8 @@ class PdfAnnotatorTest {
             val ink = notes.annotations(0).single()
             assertEquals(AnnotationKind.INK, ink.kind)
             assertTrue(notes.hasUnsavedChanges)
-            assertEquals(DocumentChange(1, 0), notes.changes.value)
+            assertEquals(DocumentChange(1, 0), notes.changes.replayCache.last())
+            assertEquals(1, notes.revision)
             // On the line: hit. Inside the bounding box but far from the line: no hit.
             assertNotNull(notes.annotationAt(0, PdfPoint(200f, 401f), tolerance = 4f))
             assertNull(notes.annotationAt(0, PdfPoint(150f, 480f), tolerance = 4f))
@@ -102,7 +107,7 @@ class PdfAnnotatorTest {
             notes.undo()
             assertTrue(notes.annotations(1).isEmpty())
             assertEquals(1, notes.annotations(0).size)
-            assertEquals(null, notes.changes.value.pageIndex) // undo may touch any page
+            assertEquals(null, notes.changes.replayCache.last().pageIndex) // undo may touch any page
 
             notes.redo()
             assertEquals(1, notes.annotations(1).size)
@@ -170,5 +175,48 @@ class PdfAnnotatorTest {
         doc.close()
         assertFalse(doc.annotator.addInk(0, line, red, 3f))
         assertNull(doc.annotator.saveTo(File(context.cacheDir, "never.pdf")))
+    }
+
+    @Test
+    fun quickEditsOnTwoPagesAreBothReported() = runTest {
+        open("small.pdf").use { doc ->
+            val notes = doc.annotator
+            val seen = mutableListOf<DocumentChange>()
+            val collector = launch { notes.changes.take(3).toList(seen) }
+            runCurrent()
+            // A slow collector must still see both pages, not only the last one.
+            notes.addInk(0, line, red, 3f)
+            notes.addInk(1, line, red, 3f)
+            collector.join()
+            assertEquals(listOf(null, 0, 1), seen.map { it.pageIndex })
+        }
+    }
+
+    @Test
+    fun deleteFindsTheSameAnnotationAfterTheListChanged() = runTest {
+        open("small.pdf").use { doc ->
+            val notes = doc.annotator
+            val far = listOf(listOf(PdfPoint(100f, 700f), PdfPoint(300f, 700f)))
+            notes.addInk(0, line, red, 3f)
+            notes.addInk(0, far, red, 3f)
+            val (first, second) = notes.annotations(0)
+            assertTrue(notes.delete(first))
+            assertTrue(notes.addNote(0, PdfPoint(500f, 50f), "Not", red))
+            // Index 1 now holds the note, but the stroke is what was asked for.
+            assertTrue(notes.delete(second))
+            assertEquals(listOf(AnnotationKind.NOTE), notes.annotations(0).map { it.kind })
+            // Once it is gone, nothing else is deleted in its place.
+            assertFalse(notes.delete(second))
+        }
+    }
+
+    @Test
+    fun eraserMissesTheGapOfAMultiLineHighlight() = runTest {
+        open("small.pdf").use { doc ->
+            val lines = listOf(PdfRect(300f, 100f, 500f, 112f), PdfRect(50f, 140f, 200f, 152f))
+            assertTrue(doc.annotator.addMarkup(0, MarkupStyle.HIGHLIGHT, lines, Color.YELLOW))
+            assertNotNull(doc.annotator.annotationAt(0, PdfPoint(400f, 106f), 1f))
+            assertNull(doc.annotator.annotationAt(0, PdfPoint(100f, 106f), 1f))
+        }
     }
 }

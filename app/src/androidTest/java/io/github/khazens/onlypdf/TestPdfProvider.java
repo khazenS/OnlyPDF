@@ -12,6 +12,7 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * Read-only provider for the PDFs in testdata/ (packaged as test assets).
@@ -37,20 +38,63 @@ public class TestPdfProvider extends ContentProvider {
         return Uri.parse("content://" + AUTHORITY + "/rw/" + name);
     }
 
+    /** Writable, but rejects the "wt" mode and does not truncate for "w", like some cloud providers. */
+    public static Uri noTruncateUri(String name) {
+        return Uri.parse("content://" + AUTHORITY + "/nowt/" + name);
+    }
+
+    /** Read-only and served through a pipe, which can't seek: content://AUTHORITY/pipe/NAME */
+    public static Uri pipeUri(String name) {
+        return Uri.parse("content://" + AUTHORITY + "/pipe/" + name);
+    }
+
+    private static String folder(Uri uri) {
+        return uri.getPathSegments().size() == 2 ? uri.getPathSegments().get(0) : "";
+    }
+
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         String name = uri.getLastPathSegment();
-        boolean writable = uri.getPathSegments().size() == 2 && "rw".equals(uri.getPathSegments().get(0));
-        if (writable) {
-            File file = new File(getContext().getFilesDir(), "rw/" + name);
+        String folder = folder(uri);
+        if ("rw".equals(folder) || "nowt".equals(folder)) {
+            File file = new File(getContext().getFilesDir(), folder + "/" + name);
             if (!file.exists()) copyAsset(name, file);
+            if ("nowt".equals(folder)) {
+                if ("wt".equals(mode)) throw new FileNotFoundException("Mode wt is not supported");
+                if ("w".equals(mode)) {
+                    return ParcelFileDescriptor.open(
+                            file, ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_CREATE);
+                }
+            }
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
         }
+        if ("pipe".equals(folder)) return openPipe(name, mode);
         // Like WhatsApp: files can be read but never written.
         if (mode.contains("w")) throw new SecurityException("Read-only provider");
         File file = new File(getContext().getCacheDir(), name);
         copyAsset(name, file);
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    private ParcelFileDescriptor openPipe(String name, String mode) throws FileNotFoundException {
+        if (mode.contains("w")) throw new SecurityException("Read-only provider");
+        final ParcelFileDescriptor[] pipe;
+        try {
+            pipe = ParcelFileDescriptor.createPipe();
+        } catch (IOException e) {
+            throw new FileNotFoundException(e.getMessage());
+        }
+        new Thread(() -> {
+            try (InputStream in = getContext().getAssets().open(name);
+                 OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+            } catch (IOException e) {
+                // The reader closed the pipe early.
+            }
+        }).start();
+        return pipe[0];
     }
 
     private void copyAsset(String name, File file) throws FileNotFoundException {
@@ -85,7 +129,7 @@ public class TestPdfProvider extends ContentProvider {
     @Override
     /** Deleting a writable file resets it to the original test PDF. */
     public int delete(Uri uri, String selection, String[] selectionArgs) {
-        return new File(getContext().getFilesDir(), "rw/" + uri.getLastPathSegment()).delete() ? 1 : 0;
+        return new File(getContext().getFilesDir(), folder(uri) + "/" + uri.getLastPathSegment()).delete() ? 1 : 0;
     }
 
     @Override

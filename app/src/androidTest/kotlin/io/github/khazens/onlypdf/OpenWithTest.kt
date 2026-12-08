@@ -61,6 +61,14 @@ class OpenWithTest {
     }
 
     @Test
+    fun opensPdfServedThroughAPipe() {
+        val intent = Intent(Intent.ACTION_VIEW, TestPdfProvider.pipeUri("small.pdf"))
+            .setClassName(context, MainActivity::class.java.name)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ActivityScenario.launch<MainActivity>(intent).use { waitForText("1 / 3") }
+    }
+
+    @Test
     fun encryptedPdfAsksForPasswordAndRejectsWrongOne() {
         ActivityScenario.launch<MainActivity>(viewIntent("encrypted.pdf")).use {
             waitForTag("password_field")

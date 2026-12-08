@@ -77,6 +77,7 @@
     <string name="reader_saved">Notlar kaydedildi</string>
     <string name="reader_saved_copy">Bu dosya değiştirilemiyor, notlarınızla birlikte bir kopyası %1$s konumuna kaydedildi</string>
     <string name="reader_save_failed">Notlar kaydedilemedi</string>
+    <string name="reader_recovered_copy">OnlyPDF, %1$s dosyasını kaydederken kapandı. Dosyanın önceki sürümü %2$s konumuna kaydedildi</string>
     <string name="reader_tab_notes">Notlar</string>
     <string name="reader_no_notes">Bu belgede henüz not yok.</string>
     <plurals name="reader_notes_on_page">

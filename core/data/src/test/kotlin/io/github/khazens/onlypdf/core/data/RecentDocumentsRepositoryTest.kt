@@ -27,9 +27,17 @@ class RecentDocumentsRepositoryTest {
     private lateinit var database: AppDatabase
     private lateinit var thumbnails: ThumbnailStore
     private var now = 1_000L
+    private val released = mutableListOf<String>()
 
-    private fun repository(maxEntries: Int = 50) =
-        RecentDocumentsRepository(database.recentDocumentDao(), thumbnails, database.bookmarkDao(), maxEntries) { now }
+    private fun repository(maxEntries: Int = 50) = RecentDocumentsRepository(
+        database.recentDocumentDao(),
+        thumbnails,
+        database.bookmarkDao(),
+        maxEntries,
+        releasePermission = { released += it },
+    ) { now }
+
+    private val bookmarks get() = BookmarksRepository(database.bookmarkDao())
 
     @Before
     fun setUp() {
@@ -121,5 +129,67 @@ class RecentDocumentsRepositoryTest {
         val repo = repository()
         repo.savePosition("content://missing", 3, 1f)
         assertTrue(repo.recentDocuments.first().isEmpty())
+    }
+
+    @Test
+    fun droppingOldEntriesKeepsBookmarksButReleasesPermission() = runTest {
+        val repo = repository(maxEntries = 1)
+        repo.recordOpened("content://old", "old.pdf", 10, canReopen = true)
+        bookmarks.toggle("content://old", 4)
+        now += 1
+
+        repo.recordOpened("content://new", "new.pdf", 10, canReopen = true)
+
+        assertNull(repo.get("content://old"))
+        assertEquals(listOf("content://old"), released)
+        // Opening the file again later brings its bookmarks back.
+        assertEquals(listOf(4), bookmarks.pages("content://old").first())
+    }
+
+    @Test
+    fun removeDeletesBookmarksAndReleasesPermission() = runTest {
+        val repo = repository()
+        repo.recordOpened("content://a", "a.pdf", 10, canReopen = true)
+        bookmarks.toggle("content://a", 2)
+
+        repo.remove("content://a")
+
+        assertTrue(bookmarks.pages("content://a").first().isEmpty())
+        assertEquals(listOf("content://a"), released)
+    }
+
+    @Test
+    fun replaceMovesEntryToCopyWithPositionBookmarksAndThumbnail() = runTest {
+        val repo = repository()
+        repo.recordOpened("content://whatsapp/x", "x.pdf", 10, canReopen = false)
+        repo.savePosition("content://whatsapp/x", page = 6, zoom = 1.5f)
+        bookmarks.toggle("content://whatsapp/x", 3)
+        thumbnails.save("content://whatsapp/x", Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888))
+        now += 1
+
+        val copy = repo.replace("content://whatsapp/x", "content://media/copy", "x.pdf", 10)
+
+        assertEquals(listOf("content://media/copy"), repo.recentDocuments.first().map { it.uri })
+        assertEquals(6, copy.lastPage)
+        assertEquals(1.5f, copy.zoom)
+        assertTrue(copy.canReopen)
+        assertEquals(listOf(3), bookmarks.pages("content://media/copy").first())
+        assertTrue(bookmarks.pages("content://whatsapp/x").first().isEmpty())
+        assertTrue(thumbnails.fileFor("content://media/copy").exists())
+        assertFalse(thumbnails.fileFor("content://whatsapp/x").exists())
+        assertEquals(listOf("content://whatsapp/x"), released)
+    }
+
+    @Test
+    fun replaceKeepsBookmarksTheCopyAlreadyHad() = runTest {
+        val repo = repository()
+        repo.recordOpened("content://a", "a.pdf", 10, canReopen = false)
+        bookmarks.toggle("content://a", 1)
+        bookmarks.toggle("content://a", 2)
+        bookmarks.toggle("content://copy", 2)
+
+        repo.replace("content://a", "content://copy", "a.pdf", 10)
+
+        assertEquals(listOf(1, 2), bookmarks.pages("content://copy").first())
     }
 }

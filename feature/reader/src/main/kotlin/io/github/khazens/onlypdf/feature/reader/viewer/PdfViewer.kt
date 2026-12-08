@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -43,7 +44,6 @@ import io.github.khazens.onlypdf.core.pdf.PdfDocument
 import io.github.khazens.onlypdf.core.pdf.PdfPoint
 import io.github.khazens.onlypdf.core.pdf.PdfRect
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 const val PDF_VIEWER_TAG = "pdf_viewer"
 
@@ -96,7 +96,9 @@ fun PdfViewer(
     val currentOnScrollStarted by rememberUpdatedState(onScrollStarted)
 
     val scope = rememberCoroutineScope()
-    val renderer = remember(document) { PageRenderer(document, scope) }
+    val renderer = remember(document) {
+        PageRenderer(scope) { page, bitmap, scale, left, top -> document.renderInto(page, bitmap, scale, left, top) }
+    }
     DisposableEffect(renderer) { onDispose { renderer.clear() } }
 
     val density = LocalDensity.current
@@ -107,7 +109,8 @@ fun PdfViewer(
     val colors = remember(colorMode) { PageColors.of(colorMode) }
 
     var size by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(size, pageGap, topPadding, bottomPadding, columns) {
+    // Keyed on state too: a new document can arrive while the viewer keeps its size.
+    LaunchedEffect(state, size, pageGap, topPadding, bottomPadding, columns) {
         state.onLayoutChanged(size.width.toFloat(), size.height.toFloat(), pageGap, topPadding, bottomPadding, columns)
     }
 
@@ -125,6 +128,9 @@ fun PdfViewer(
             .collect { (viewport, zooming) -> if (viewport != null) renderer.update(viewport, zooming) }
     }
 
+    // Ink paths are built once per preview in page coordinates, not on every frame.
+    val inkPaths = remember(inkPreviews) { inkPreviews.map { it to inkPath(it) } }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -137,27 +143,32 @@ fun PdfViewer(
                 detectTapGestures(
                     onTap = { currentOnTap(it) },
                     onLongPress = { currentOnLongPress(it) },
-                    onDoubleTap = { position -> scope.launch { state.toggleZoom(position) } },
+                    onDoubleTap = { position -> state.toggleZoom(scope, position) },
                 )
             }
             .pointerInput(state) {
                 detectViewerGestures(
                     onGestureStart = {
+                        state.stopZoomAnimation()
+                        // A touch that only stops a fling is no tap.
                         state.stopFling()
-                        state.isScrolling = true
                     },
                     onPan = { pan ->
+                        state.isTouching = true
                         currentOnScrollStarted()
                         state.scrollBy(-pan.x, -pan.y)
                     },
                     onZoom = { factor, centroid ->
+                        state.isTouching = true
                         state.isZooming = true
                         state.zoomBy(factor, centroid)
                     },
                     onGestureEnd = { velocity, wasPinch ->
                         state.isZooming = false
-                        state.isScrolling = false
-                        if (!wasPinch) state.startFling(scope, velocity, decay)
+                        state.isTouching = false
+                        if (!wasPinch) {
+                            state.startFling(scope, velocity, decay, viewConfiguration.maximumFlingVelocity)
+                        }
                     },
                 )
             },
@@ -173,33 +184,44 @@ fun PdfViewer(
                 val rect = viewport.pageToScreen(highlight.page, highlight.rect)
                 drawRect(highlight.color, rect.topLeft, rect.size)
             }
-            for (ink in inkPreviews) {
+            val visiblePages = viewport.visiblePages
+            for ((ink, path) in inkPaths) {
                 val revision = ink.revision
-                if (ink.page !in viewport.visiblePages) continue
+                if (ink.page !in visiblePages) continue
                 if (revision != null && renderer.isShowing(ink.page, revision)) continue
-                drawInk(viewport, ink)
+                drawInk(viewport, ink, path)
             }
         }
         overlay()
     }
 }
 
-private fun DrawScope.drawInk(viewport: Viewport, ink: InkPreview) {
-    if (ink.points.isEmpty()) return
-    val path = Path()
-    ink.points.forEachIndexed { i, point ->
-        val p = viewport.pageToScreen(ink.page, PdfRect(point.x, point.y, point.x, point.y)).topLeft
-        if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+/** The stroke of [ink] in PDF points of its page; null if it has no points. */
+private fun inkPath(ink: InkPreview): Path? {
+    if (ink.points.isEmpty()) return null
+    return Path().apply {
+        ink.points.forEachIndexed { i, point -> if (i == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y) }
     }
-    val widthPx = ink.width * viewport.layout.baseScale * viewport.zoom
-    drawPath(path, ink.color, style = Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+private fun DrawScope.drawInk(viewport: Viewport, ink: InkPreview, path: Path?) {
+    if (path == null) return
+    // Same mapping as Viewport.pageToScreen: page points -> screen pixels.
+    val scale = viewport.layout.baseScale * viewport.zoom
+    val left = viewport.layout.pageLeft(ink.page) * viewport.zoom - viewport.offsetX
+    val top = viewport.layout.pageTop(ink.page) * viewport.zoom - viewport.offsetY
+    withTransform({
+        translate(left, top)
+        scale(scale, scale, pivot = Offset.Zero)
+    }) {
+        // The width is in PDF points too, so the transform scales it.
+        drawPath(path, ink.color, style = Stroke(width = ink.width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
 }
 
 private fun DrawScope.drawPages(viewport: Viewport, renderer: PageRenderer, colors: PageColors) {
     val layout = viewport.layout
     val zoom = viewport.zoom
-    val tileZoom = PageRenderer.zoomKey(zoom) / 100f
-    val tileScale = zoom / tileZoom
 
     for (page in viewport.visiblePages) {
         val left = layout.pageLeft(page) * zoom - viewport.offsetX
@@ -211,18 +233,43 @@ private fun DrawScope.drawPages(viewport: Viewport, renderer: PageRenderer, colo
         renderer.base(page)?.let { drawBitmap(it, left, top, width, height, colors) }
 
         if (PageRenderer.needsTiles(viewport, page)) {
-            for (key in PageRenderer.visibleTiles(viewport, page)) {
-                val tile = renderer.tile(key) ?: continue
-                drawBitmap(
-                    tile,
-                    left + key.tileX * PageRenderer.TILE_SIZE * tileScale,
-                    top + key.tileY * PageRenderer.TILE_SIZE * tileScale,
-                    tile.width * tileScale,
-                    tile.height * tileScale,
-                    colors,
-                )
+            val tiles = PageRenderer.visibleTiles(viewport, page)
+            // Until all sharp tiles are ready (e.g. right after a pinch), show the
+            // tiles of the nearest cached zoom below them instead of a blurry base.
+            if (tiles.any { renderer.tile(it, layout) == null }) {
+                val fallback = tiles.firstOrNull()?.let { renderer.fallbackZoomKey(it.zoomKey) }
+                if (fallback != null) {
+                    val fallbackTiles = PageRenderer.visibleTiles(viewport, page, fallback)
+                    drawTiles(viewport, renderer, fallbackTiles, left, top, colors)
+                }
             }
+            drawTiles(viewport, renderer, tiles, left, top, colors)
         }
+    }
+}
+
+/** Draws the cached ones of [tiles] (all of one zoom key) of a page whose corner is at [left], [top]. */
+private fun DrawScope.drawTiles(
+    viewport: Viewport,
+    renderer: PageRenderer,
+    tiles: List<PageRenderer.Key>,
+    left: Float,
+    top: Float,
+    colors: PageColors,
+) {
+    val first = tiles.firstOrNull() ?: return
+    // Tiles are rendered at their rounded zoom; scale them to the current one.
+    val tileScale = viewport.zoom / (first.zoomKey / PageRenderer.ZOOM_KEY_SCALE)
+    for (key in tiles) {
+        val tile = renderer.tile(key, viewport.layout) ?: continue
+        drawBitmap(
+            tile,
+            left + key.tileX * PageRenderer.TILE_SIZE * tileScale,
+            top + key.tileY * PageRenderer.TILE_SIZE * tileScale,
+            tile.width * tileScale,
+            tile.height * tileScale,
+            colors,
+        )
     }
 }
 

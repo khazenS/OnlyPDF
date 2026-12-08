@@ -35,9 +35,9 @@ private class FakeSource(vararg results: OpenResult) : DocumentSource {
     val queue = ArrayDeque(results.toList())
     val passwords = mutableListOf<String?>()
 
-    override suspend fun open(uri: Uri, password: String?): OpenResult {
+    override suspend fun open(uri: Uri, password: String?): OpenedFile {
         passwords += password
-        return queue.removeFirst()
+        return OpenedFile(queue.removeFirst(), canWriteBack = false)
     }
 
     override fun displayName(uri: Uri) = "test.pdf"
@@ -46,8 +46,6 @@ private class FakeSource(vararg results: OpenResult) : DocumentSource {
 
     override fun hasThumbnail(uri: Uri) = true
 
-    override fun isWritable(uri: Uri) = false
-
     override suspend fun save(document: PdfDocument, target: Uri?, displayName: String) = SaveResult.Failed
 
     override suspend fun saveAs(document: PdfDocument, destination: Uri) = false
@@ -55,6 +53,8 @@ private class FakeSource(vararg results: OpenResult) : DocumentSource {
     override suspend fun shareableCopy(document: PdfDocument, displayName: String): Uri? = null
 
     override fun persistPermission(uri: Uri) = false
+
+    override fun announce(result: SaveResult) = Unit
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

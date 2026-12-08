@@ -81,6 +81,17 @@ class DocumentLayout(
     /** First page of the row at vertical position [y]; a gap counts as the row above it. */
     fun pageAt(y: Float): Int = rowPages(rowAt(y)).first
 
+    /**
+     * Page of the row at [y] under the horizontal position [x]. In two-page view
+     * this is the left page unless [x] is on or past the left edge of the right
+     * page, so at fit width (center in the gap) it is the left page, and zoomed
+     * in on the right page it is the right page.
+     */
+    fun pageAt(x: Float, y: Float): Int {
+        val pages = rowPages(rowAt(y))
+        return pages.lastOrNull { lefts[it] <= x } ?: pages.first
+    }
+
     /** Pages that overlap the vertical range [top, bottom]. */
     fun pagesBetween(top: Float, bottom: Float): IntRange {
         val first = rowAt(top)

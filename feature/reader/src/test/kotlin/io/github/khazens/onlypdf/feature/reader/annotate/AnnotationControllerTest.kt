@@ -1,17 +1,13 @@
 package io.github.khazens.onlypdf.feature.reader.annotate
 
-import io.github.khazens.onlypdf.core.pdf.AnnotationEditor
 import io.github.khazens.onlypdf.core.pdf.AnnotationInfo
 import io.github.khazens.onlypdf.core.pdf.AnnotationKind
-import io.github.khazens.onlypdf.core.pdf.DocumentChange
 import io.github.khazens.onlypdf.core.pdf.MarkupStyle
 import io.github.khazens.onlypdf.core.pdf.PdfPoint
 import io.github.khazens.onlypdf.core.pdf.PdfRect
 import io.github.khazens.onlypdf.core.pdf.TextSelection
-import io.github.khazens.onlypdf.core.pdf.UndoState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -20,68 +16,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
-/** Records edits in memory, like a tiny PDF. */
-private class FakeEditor : AnnotationEditor {
-    val items = mutableListOf<AnnotationInfo>()
-    val inks = mutableListOf<Pair<List<List<PdfPoint>>, Float>>()
-    var lookups = 0
-    var inkGate: CompletableDeferred<Unit>? = null
-    var failInk = false
-    override val isEditable = true
-    override val changes = MutableStateFlow(DocumentChange(0, null))
-    override val undoState = MutableStateFlow(UndoState())
-    override val hasUnsavedChanges get() = changes.value.revision > 0
-
-    private fun bump(page: Int?) {
-        changes.value = DocumentChange(changes.value.revision + 1, page)
-    }
-
-    override suspend fun addMarkup(pageIndex: Int, style: MarkupStyle, rects: List<PdfRect>, color: Int): Boolean {
-        items += AnnotationInfo(pageIndex, items.size, AnnotationKind.valueOf(style.name), rects.first())
-        bump(pageIndex)
-        return true
-    }
-
-    override suspend fun addInk(pageIndex: Int, strokes: List<List<PdfPoint>>, color: Int, width: Float): Boolean {
-        inkGate?.await()
-        if (failInk) return false
-        inks += strokes to width
-        items += AnnotationInfo(pageIndex, items.size, AnnotationKind.INK, PdfRect(0f, 0f, 1f, 1f))
-        bump(pageIndex)
-        return true
-    }
-
-    override suspend fun addNote(pageIndex: Int, at: PdfPoint, text: String, color: Int): Boolean {
-        items +=
-            AnnotationInfo(pageIndex, items.size, AnnotationKind.NOTE, PdfRect(at.x, at.y, at.x + 20, at.y + 20), text)
-        bump(pageIndex)
-        return true
-    }
-
-    override suspend fun editNote(note: AnnotationInfo, text: String): Boolean {
-        items[note.index] = note.copy(text = text)
-        bump(note.pageIndex)
-        return true
-    }
-
-    override suspend fun delete(annotation: AnnotationInfo): Boolean {
-        items.removeAt(annotation.index)
-        bump(annotation.pageIndex)
-        return true
-    }
-
-    override suspend fun annotationAt(pageIndex: Int, point: PdfPoint, tolerance: Float): AnnotationInfo? {
-        lookups++
-        return items.lastOrNull { it.pageIndex == pageIndex && it.bounds.contains(point.x, point.y) }
-    }
-
-    override suspend fun annotatedPages() = items.groupBy { it.pageIndex }.map { it.key to it.value.size }
-
-    override suspend fun undo() = Unit
-
-    override suspend fun redo() = Unit
-}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AnnotationControllerTest {
@@ -94,7 +28,7 @@ class AnnotationControllerTest {
         val notes = AnnotationController(editor, backgroundScope)
         editor.inkGate = CompletableDeferred()
 
-        notes.addStroke(0, line, PenStyle(0, 2f))
+        notes.addStroke(0, listOf(line), PenStyle(0, 2f))
         runCurrent()
         // Still saving: the preview is shown without a revision.
         assertNull(notes.previews.value.single().revision)
@@ -111,7 +45,7 @@ class AnnotationControllerTest {
     fun failedStrokeRemovesItsPreview() = runTest {
         val notes = AnnotationController(editor, backgroundScope)
         editor.failInk = true
-        notes.addStroke(0, line, PenStyle(0, 2f))
+        notes.addStroke(0, listOf(line), PenStyle(0, 2f))
         runCurrent()
         assertTrue(notes.previews.value.isEmpty())
     }
@@ -119,7 +53,7 @@ class AnnotationControllerTest {
     @Test
     fun tapWithPenMakesADot() = runTest {
         val notes = AnnotationController(editor, backgroundScope)
-        notes.addStroke(0, listOf(PdfPoint(5f, 5f)), PenStyle(0, 2f))
+        notes.addStroke(0, listOf(listOf(PdfPoint(5f, 5f))), PenStyle(0, 2f))
         runCurrent()
         assertEquals(2, editor.inks.single().first.single().size)
     }
@@ -127,7 +61,7 @@ class AnnotationControllerTest {
     @Test
     fun emptyStrokeIsIgnored() = runTest {
         val notes = AnnotationController(editor, backgroundScope)
-        notes.addStroke(0, emptyList(), PenStyle(0, 2f))
+        notes.addStroke(0, listOf(emptyList()), PenStyle(0, 2f))
         runCurrent()
         assertTrue(editor.inks.isEmpty() && notes.previews.value.isEmpty())
     }
@@ -142,17 +76,58 @@ class AnnotationControllerTest {
     }
 
     @Test
-    fun eraserDeletesTouchedAnnotationAndSkipsWhileBusy() = runTest {
+    fun eraserDeletesTouchedAnnotation() = runTest {
         val notes = AnnotationController(editor, this)
-        notes.addStroke(0, line, PenStyle(0, 2f))
+        notes.addStroke(0, listOf(line), PenStyle(0, 2f))
         advanceUntilIdle()
 
         notes.eraseAt(0, PdfPoint(0.5f, 0.5f), 4f)
-        notes.eraseAt(0, PdfPoint(0.5f, 0.5f), 4f) // still running: skipped
         advanceUntilIdle()
 
         assertTrue(editor.items.isEmpty())
         assertEquals(1, editor.lookups)
+    }
+
+    @Test
+    fun fastEraserSwipeErasesEveryStrokeItCrosses() = runTest {
+        val notes = AnnotationController(editor, this)
+        // Three small strokes side by side; each lookup takes a while.
+        listOf(10f, 30f, 50f).forEach { x ->
+            editor.items += AnnotationInfo(0, editor.items.size, AnnotationKind.INK, PdfRect(x, 0f, x + 4f, 4f))
+        }
+        editor.lookupGate = CompletableDeferred()
+
+        // Touches arrive while the first lookup is still running.
+        notes.eraseAt(0, PdfPoint(12f, 2f), 1f)
+        runCurrent()
+        notes.eraseAt(0, PdfPoint(32f, 2f), 1f)
+        notes.eraseAt(0, PdfPoint(52f, 2f), 1f)
+        editor.lookupGate!!.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(editor.items.isEmpty())
+    }
+
+    @Test
+    fun eraserSwipeAlsoErasesBetweenFarApartTouches() = runTest {
+        val notes = AnnotationController(editor, this)
+        editor.items += AnnotationInfo(0, 0, AnnotationKind.INK, PdfRect(48f, 0f, 52f, 4f))
+        // Two touches 100 pt apart, with the stroke halfway between them.
+        notes.eraseAlong(0, PdfPoint(0f, 2f), PdfPoint(100f, 2f), tolerance = 3f)
+        advanceUntilIdle()
+        assertTrue(editor.items.isEmpty())
+    }
+
+    @Test
+    fun strokeThatLeftThePageIsOneAnnotationWithSeveralLines() = runTest {
+        val notes = AnnotationController(editor, this)
+        val other = listOf(PdfPoint(50f, 50f), PdfPoint(60f, 60f))
+        notes.addStroke(0, listOf(line, other), PenStyle(0, 2f))
+        runCurrent()
+        assertEquals(2, notes.previews.value.size)
+        advanceUntilIdle()
+        assertEquals(listOf(line, other), editor.inks.single().first)
+        assertTrue(notes.previews.value.isEmpty())
     }
 
     @Test

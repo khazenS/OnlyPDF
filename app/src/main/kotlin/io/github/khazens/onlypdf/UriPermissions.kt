@@ -23,3 +23,19 @@ fun ContentResolver.tryPersistPermission(uri: Uri): Boolean {
     }
     return false
 }
+
+/**
+ * Gives up the persisted access to [uri], if we hold one. The platform limits how
+ * many grants an app may keep, so forgotten documents should not use them up.
+ */
+fun ContentResolver.releasePersistedPermission(uri: Uri) {
+    val grant = persistedUriPermissions.firstOrNull { it.uri == uri } ?: return
+    var flags = 0
+    if (grant.isReadPermission) flags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
+    if (grant.isWritePermission) flags = flags or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    try {
+        releasePersistableUriPermission(uri, flags)
+    } catch (e: SecurityException) {
+        // Already gone.
+    }
+}

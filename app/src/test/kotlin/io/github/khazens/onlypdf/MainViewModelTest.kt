@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.CreationExtras
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -58,6 +59,20 @@ class MainViewModelTest {
 
         assertTrue(first.cleared)
         assertNotSame(first, main.reader())
+    }
+
+    @Test
+    fun openingTheSameDocumentAgainKeepsItsReader() {
+        // "Open with" for the file that is already open: keep its unsaved notes and position.
+        val main = MainViewModel(SavedStateHandle())
+        main.open(doc)
+        val reader = main.reader()
+
+        main.open(doc.copy(external = true))
+
+        assertFalse(reader.cleared)
+        assertSame(reader, main.reader())
+        assertEquals(doc.copy(external = true), main.openDocument)
     }
 
     @Test

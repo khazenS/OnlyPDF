@@ -3,9 +3,11 @@ package io.github.khazens.onlypdf.core.pdf
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import kotlin.concurrent.thread
 import kotlin.system.measureTimeMillis
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -51,6 +53,21 @@ class PdfOpenerTest {
         val result = PdfOpener.open(context, Uri.fromFile(testFile("small.pdf")))
         assertTrue(result is OpenResult.Success)
         (result as OpenResult.Success).document.close()
+    }
+
+    /** Some providers hand out a pipe, which can't seek. It used to be reported as a damaged PDF. */
+    @Test
+    fun opensPdfThatArrivesThroughAPipe() = runTest {
+        val bytes = testFile("small.pdf").readBytes()
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        thread { ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(bytes) } }
+        val tempFolder = File(context.cacheDir, "pipe-test").apply { deleteRecursively() }
+
+        val result = PdfOpener.open(read, tempFolder, password = null)
+
+        assertTrue("Expected success but got $result", result is OpenResult.Success)
+        (result as OpenResult.Success).document.use { assertEquals(3, it.pageCount) }
+        assertTrue("The temporary copy is deleted", tempFolder.listFiles().orEmpty().isEmpty())
     }
 
     @Test

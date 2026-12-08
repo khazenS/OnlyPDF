@@ -77,6 +77,7 @@
     <string name="reader_saved">Notes saved</string>
     <string name="reader_saved_copy">This file can\'t be changed, so a copy with your notes was saved to %1$s</string>
     <string name="reader_save_failed">Couldn\'t save your notes</string>
+    <string name="reader_recovered_copy">OnlyPDF was closed while saving %1$s. Its previous version was saved to %2$s</string>
     <string name="reader_tab_notes">Notes</string>
     <string name="reader_no_notes">No notes in this document yet.</string>
     <plurals name="reader_notes_on_page">

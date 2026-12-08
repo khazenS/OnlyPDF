@@ -13,4 +13,6 @@ data class Settings(
     val twoPageView: Boolean = false,
     /** In pen mode, a finger draws too. Turned off once a stylus is used. */
     val fingerDrawing: Boolean = true,
+    /** A stylus has been used once, so finger drawing is not turned off again by itself. */
+    val stylusSeen: Boolean = false,
 )

@@ -7,8 +7,12 @@ import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Quad
 import com.artifex.mupdf.fitz.Rect
 import java.io.File
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
@@ -24,10 +28,20 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
     /** False for documents that cannot hold annotations (not a PDF). */
     override val isEditable: Boolean get() = pdf != null
 
-    private val _changes = MutableStateFlow(DocumentChange(revision = 0, pageIndex = null))
+    // Not a StateFlow: two quick edits on different pages must both reach the
+    // renderer, otherwise the first page keeps showing its old bitmap.
+    private val _changes = MutableSharedFlow<DocumentChange>(
+        replay = 1,
+        extraBufferCapacity = CHANGE_BUFFER,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    ).apply { tryEmit(DocumentChange(revision = 0, pageIndex = null)) }
 
-    /** The latest change; the renderer redraws [DocumentChange.pageIndex] when it changes. */
-    override val changes: StateFlow<DocumentChange> = _changes.asStateFlow()
+    /** Every change in order; the renderer redraws [DocumentChange.pageIndex] for each. */
+    override val changes: SharedFlow<DocumentChange> = _changes.asSharedFlow()
+
+    @Volatile
+    override var revision = 0
+        private set
 
     private val _undoState = MutableStateFlow(UndoState())
     override val undoState: StateFlow<UndoState> = _undoState.asStateFlow()
@@ -36,7 +50,7 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
     private var savedRevision = 0
 
     /** True when there are edits that were not saved yet. */
-    override val hasUnsavedChanges: Boolean get() = _changes.value.revision != savedRevision
+    override val hasUnsavedChanges: Boolean get() = revision != savedRevision
 
     private var journalEnabled = false
 
@@ -87,20 +101,29 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
             true
         }
 
-    override suspend fun editNote(note: AnnotationInfo, text: String): Boolean = edit(note.pageIndex, "Edit note") {
-            page,
-            _,
-        ->
-        val annotation = page.annotations?.getOrNull(note.index) ?: return@edit false
-        annotation.setContents(text)
-        annotation.update()
-        true
-    }
+    override suspend fun editNote(note: AnnotationInfo, text: String): Boolean =
+        edit(note.pageIndex, "Edit note") { page, origin ->
+            val annotation = page.find(note, origin) ?: return@edit false
+            annotation.setContents(text)
+            annotation.update()
+            true
+        }
 
-    override suspend fun delete(annotation: AnnotationInfo): Boolean = edit(annotation.pageIndex, "Delete") { page, _ ->
-        val target = page.annotations?.getOrNull(annotation.index) ?: return@edit false
-        page.deleteAnnotation(target)
-        true
+    override suspend fun delete(annotation: AnnotationInfo): Boolean =
+        edit(annotation.pageIndex, "Delete") { page, origin ->
+            val target = page.find(annotation, origin) ?: return@edit false
+            page.deleteAnnotation(target)
+            true
+        }
+
+    /**
+     * The annotation [info] describes. Its list index alone is not enough: after
+     * an undo or redo the same index may hold another annotation.
+     */
+    private fun PDFPage.find(info: AnnotationInfo, origin: Point): PDFAnnotation? {
+        val all = annotations.orEmpty()
+        val infos = all.mapIndexed { i, a -> a.info(info.pageIndex, i, origin) }
+        return AnnotationGeometry.indexOf(info, infos)?.let { all[it] }
     }
 
     /** Annotations of a page, oldest first. Links and form fields are not included. */
@@ -132,6 +155,12 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
                             val reach = tolerance + annotation.borderWidth / 2
                             AnnotationGeometry.touchesInk(strokes, point.x, point.y, reach)
                         }
+                        // Each line of a multi-line markup counts, not the gaps between them.
+                        AnnotationKind.HIGHLIGHT, AnnotationKind.UNDERLINE, AnnotationKind.STRIKE_OUT -> {
+                            val quads = annotation.quadPoints.orEmpty().map { it.toRect().toPdfRect(origin) }
+                            val rects = quads.ifEmpty { listOf(info.bounds) }
+                            AnnotationGeometry.touchesRects(rects, point.x, point.y, tolerance)
+                        }
                         else -> info.bounds.grow(tolerance).contains(point.x, point.y)
                     }
                     info.takeIf { hit }
@@ -140,13 +169,14 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
         }
 
     /** Pages that have annotations, with how many each has. */
-    override suspend fun annotatedPages(): List<Pair<Int, Int>> = owner.onWorker(emptyList()) {
-        (0 until owner.pageCount).mapNotNull { index ->
-            val count = withPage(index) { page, origin ->
+    override suspend fun annotatedPages(): List<Pair<Int, Int>> = (0 until owner.pageCount).mapNotNull { index ->
+        // One page per worker task, so page renders are not held up on long documents.
+        val count = owner.onWorker(0) {
+            withPage(index) { page, origin ->
                 page.annotations.orEmpty().count { it.info(index, 0, origin).kind != AnnotationKind.OTHER }
             } ?: 0
-            if (count > 0) index to count else null
         }
+        if (count > 0) index to count else null
     }
 
     override suspend fun undo() = history(canRun = { it.canUndo() }, action = { it.undo() })
@@ -160,9 +190,9 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
      */
     suspend fun saveTo(file: File): Int? = owner.onWorker(null) {
         val document = pdf ?: return@onWorker null
-        val revision = _changes.value.revision
+        val written = revision
         document.save(file.path, "")
-        revision
+        written
     }
 
     fun markSaved(revision: Int) {
@@ -198,7 +228,8 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
 
     private fun changed(pageIndex: Int?, document: PDFDocument) {
         owner.clearTextCache()
-        _changes.value = DocumentChange(_changes.value.revision + 1, pageIndex)
+        revision++
+        _changes.tryEmit(DocumentChange(revision, pageIndex))
         _undoState.value = UndoState(document.canUndo(), document.canRedo())
     }
 
@@ -227,10 +258,10 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
             PDFAnnotation.TYPE_TEXT, PDFAnnotation.TYPE_FREE_TEXT -> AnnotationKind.NOTE
             else -> AnnotationKind.OTHER
         }
-        val b = bounds
-        val rect = PdfRect(b.x0 - origin.x, b.y0 - origin.y, b.x1 - origin.x, b.y1 - origin.y)
-        return AnnotationInfo(pageIndex, index, kind, rect, contents.orEmpty())
+        return AnnotationInfo(pageIndex, index, kind, bounds.toPdfRect(origin), contents.orEmpty())
     }
+
+    private fun Rect.toPdfRect(origin: Point) = PdfRect(x0 - origin.x, y0 - origin.y, x1 - origin.x, y1 - origin.y)
 
     private fun PdfRect.toMuPdf(origin: Point) = Rect(
         left + origin.x,
@@ -251,5 +282,6 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
 
     private companion object {
         const val NOTE_SIZE = 20f
+        const val CHANGE_BUFFER = 64
     }
 }
