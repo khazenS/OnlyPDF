@@ -205,7 +205,9 @@ class ReaderViewModel(
 
     /** "Save as": writes to a file the user created; later saves go there too. */
     fun saveAs(destination: Uri): Job = viewModelScope.launch {
-        val document = (_state.value as? ReaderUiState.Ready)?.document ?: return@launch
+        val ready = _state.value as? ReaderUiState.Ready ?: return@launch
+        val document = ready.document
+        ready.annotations.awaitEdits()
         saveLock.withLock {
             val saved = source.saveAs(document, destination)
             if (saved) {
@@ -225,6 +227,7 @@ class ReaderViewModel(
     /** A copy of the PDF with its notes, ready to share. */
     suspend fun shareableCopy(): Uri? {
         val ready = _state.value as? ReaderUiState.Ready ?: return null
+        ready.annotations.awaitEdits()
         return source.shareableCopy(ready.document, ready.title)
     }
 
@@ -279,6 +282,8 @@ class ReaderViewModel(
      */
     private suspend fun saveNotes(announceSaved: Boolean, allowNewCopy: Boolean = true) {
         val ready = _state.value as? ReaderUiState.Ready ?: return
+        // A stroke or undo from just before is still on its way to the document.
+        ready.annotations.awaitEdits()
         saveLock.withLock {
             if (documentClosed) return
             if (!ready.document.annotator.hasUnsavedChanges) {

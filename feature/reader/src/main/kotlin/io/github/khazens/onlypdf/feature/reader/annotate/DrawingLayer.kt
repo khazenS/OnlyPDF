@@ -33,6 +33,9 @@ import io.github.khazens.onlypdf.core.pdf.PdfPoint
 import io.github.khazens.onlypdf.feature.reader.viewer.PdfViewerState
 import io.github.khazens.onlypdf.feature.reader.viewer.Viewport
 import kotlin.math.hypot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What a touch does while notes can be drawn. */
 internal enum class TouchAction { DRAW, ERASE, PASS }
@@ -77,7 +80,10 @@ internal interface LiveInk {
 /** Holds the native ink view and how each stroke being drawn began. */
 internal class InkSurface : LiveInk {
     var view: InProgressStrokesView? = null
-    val strokes = HashMap<InProgressStrokeId, StrokeStart>()
+    private val strokes = HashMap<InProgressStrokeId, StrokeStart>()
+
+    /** Strokes started but not yet handed over by the ink view (or cancelled). */
+    private val pending = MutableStateFlow(0)
 
     override fun start(event: MotionEvent, pointerId: Int, stroke: StrokeStart, tool: AnnotationTool?): Any? {
         val ink = view ?: return null
@@ -88,6 +94,7 @@ internal class InkSurface : LiveInk {
         val brush = Brush.createWithColorIntArgb(family, style.color, style.width * pixelsPerPoint, BRUSH_EPSILON)
         val id = ink.startStroke(event, pointerId, brush)
         strokes[id] = stroke
+        pending.value = strokes.size
         return id
     }
 
@@ -101,7 +108,29 @@ internal class InkSurface : LiveInk {
 
     override fun cancel(event: MotionEvent?, key: Any) {
         strokes.remove(key)
+        pending.value = strokes.size
         view?.cancelStroke(key as InProgressStrokeId, event)
+    }
+
+    /**
+     * Called when the ink view hands the stroke [id] over: passes how it began
+     * to [onFinished]. Only then does it stop counting as pending, so whoever
+     * waits in [awaitHandover] sees what [onFinished] did.
+     */
+    fun handOver(id: InProgressStrokeId, onFinished: (StrokeStart) -> Unit) {
+        strokes.remove(id)?.let(onFinished)
+        pending.value = strokes.size
+    }
+
+    /**
+     * Waits until the strokes drawn so far reach [InkLayer]'s listener. The ink
+     * view hands a finished stroke over only after it has drawn it, which on a
+     * slow device comes after a save started right away. A stroke still being
+     * drawn is not waited for longer than [HANDOVER_TIMEOUT_MS].
+     */
+    suspend fun awaitHandover() {
+        view?.requestHandoff()
+        withTimeoutOrNull(HANDOVER_TIMEOUT_MS) { pending.first { it == 0 } }
     }
 }
 
@@ -123,7 +152,7 @@ internal fun InkLayer(surface: InkSurface, onStrokeFinished: (Stroke, StrokeStar
                     object : InProgressStrokesFinishedListener {
                         override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
                             strokes.forEach { (id, stroke) ->
-                                surface.strokes.remove(id)?.let { start -> currentOnFinished(stroke, start) }
+                                surface.handOver(id) { start -> currentOnFinished(stroke, start) }
                             }
                             // The viewer draws a preview from now on, so the live copy can go.
                             removeFinishedStrokes(strokes.keys)
@@ -422,4 +451,5 @@ private fun clipSegment(a: PdfPoint, b: PdfPoint, width: Float, height: Float): 
 
 private const val ERASER_RADIUS_PX = 24f
 private const val BRUSH_EPSILON = 0.1f
+private const val HANDOVER_TIMEOUT_MS = 2_000L
 private const val MIN_POINT_DISTANCE = 0.5f

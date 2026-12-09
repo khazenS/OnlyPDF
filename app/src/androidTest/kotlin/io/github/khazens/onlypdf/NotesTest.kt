@@ -86,14 +86,19 @@ class NotesTest {
     private fun done() = compose.onNode(hasContentDescription("Done")).performClick()
 
     /** Annotations of [page] in the file behind [uri], read with a fresh MuPDF document. */
-    private fun annotationsIn(uri: Uri, page: Int = 0): List<AnnotationInfo> = runBlocking {
+    private fun annotationsIn(uri: Uri, page: Int = 0): List<AnnotationInfo> =
+        readAnnotations(uri, page) ?: throw AssertionError("Can't open $uri")
+
+    /** Like [annotationsIn], but null if the file can't be opened (e.g. a save is writing it right now). */
+    private fun readAnnotations(uri: Uri, page: Int = 0): List<AnnotationInfo>? = runBlocking {
         val file = File(context.cacheDir, "check.pdf")
         context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
-        (PdfOpener.open(file) as OpenResult.Success).document.use { it.annotator.annotations(page) }
+        (PdfOpener.open(file) as? OpenResult.Success)?.document?.use { it.annotator.annotations(page) }
     }
 
+    /** Waits for a save in the background; the file may be read while it is being written. */
     private fun waitForAnnotations(uri: Uri, count: Int) {
-        compose.waitUntil(10_000) { annotationsIn(uri).size == count }
+        compose.waitUntil(10_000) { readAnnotations(uri)?.size == count }
     }
 
     @Test

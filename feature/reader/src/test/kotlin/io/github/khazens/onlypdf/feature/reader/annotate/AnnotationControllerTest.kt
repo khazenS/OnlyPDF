@@ -8,6 +8,7 @@ import io.github.khazens.onlypdf.core.pdf.PdfRect
 import io.github.khazens.onlypdf.core.pdf.TextSelection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -40,6 +41,22 @@ class AnnotationControllerTest {
 
         advanceTimeBy(AnnotationController.PREVIEW_LIFETIME_MS + 1)
         assertTrue(notes.previews.value.isEmpty())
+    }
+
+    @Test
+    fun awaitEditsWaitsForAStrokeStillBeingAdded() = runTest {
+        val notes = AnnotationController(editor, backgroundScope)
+        editor.inkGate = CompletableDeferred()
+        notes.addStroke(0, listOf(line), PenStyle(0, 2f))
+        val waiting = async { notes.awaitEdits() }
+        runCurrent()
+        assertFalse(waiting.isCompleted)
+
+        editor.inkGate!!.complete(Unit)
+        runCurrent()
+        // Done once the stroke is in, not when its preview goes away later.
+        assertTrue(waiting.isCompleted)
+        assertEquals(1, editor.inks.size)
     }
 
     @Test

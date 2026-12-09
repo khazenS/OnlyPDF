@@ -157,6 +157,15 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
     val snackbar = remember { SnackbarHostState() }
     val inkSurface = remember { InkSurface() }
     val noteMode = noteState.tool != null
+
+    /** Runs [action] once the strokes drawn so far are in the document, so it includes them. */
+    fun afterLastStroke(action: () -> Unit) {
+        scope.launch {
+            inkSurface.awaitHandover()
+            action()
+        }
+    }
+
     val saveAsLauncher = rememberLauncherForActivityResult(CreateDocument("application/pdf")) { uri ->
         uri?.let(viewModel::saveAs)
     }
@@ -376,11 +385,11 @@ private fun ReaderContent(ready: ReaderUiState.Ready, viewModel: ReaderViewModel
                 undo = undoState,
                 onToolChange = notes::setTool,
                 onStyleChange = notes::setStyle,
-                onUndo = notes::undo,
-                onRedo = notes::redo,
+                onUndo = { afterLastStroke(notes::undo) },
+                onRedo = { afterLastStroke(notes::redo) },
                 onDone = {
                     notes.setTool(null)
-                    viewModel.save()
+                    afterLastStroke { viewModel.save() }
                 },
             )
         }

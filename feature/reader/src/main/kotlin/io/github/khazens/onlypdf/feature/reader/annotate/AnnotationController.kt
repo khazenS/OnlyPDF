@@ -16,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -62,6 +63,9 @@ class AnnotationController(private val editor: AnnotationEditor, private val sco
     private val pendingErase = ArrayDeque<Triple<Int, PdfPoint, Float>>()
     private var eraseJob: Job? = null
 
+    /** Edits started but not yet in the document; see [awaitEdits]. */
+    private val pendingEdits = MutableStateFlow(0)
+
     fun setTool(tool: AnnotationTool?) = _state.update { it.copy(tool = tool) }
 
     fun setStyle(tool: AnnotationTool, style: PenStyle) = _state.update {
@@ -77,7 +81,7 @@ class AnnotationController(private val editor: AnnotationEditor, private val sco
         if (ink.isEmpty()) return
         val previews = ink.map { InkPreview(page, it, Color(style.color), style.width) }
         _previews.update { it + previews }
-        scope.launch {
+        launchEdit {
             val added = editor.addInk(page, ink, style.color, style.width)
             val revision = editor.revision
             _previews.update { list ->
@@ -90,8 +94,10 @@ class AnnotationController(private val editor: AnnotationEditor, private val sco
                 }
             }
             // The viewer hides the preview once the page shows the stroke; this only frees memory.
-            delay(PREVIEW_LIFETIME_MS)
-            _previews.update { list -> list.filterNot { preview -> ink.any { it === preview.points } } }
+            scope.launch {
+                delay(PREVIEW_LIFETIME_MS)
+                _previews.update { list -> list.filterNot { preview -> ink.any { it === preview.points } } }
+            }
         }
     }
 
@@ -102,7 +108,7 @@ class AnnotationController(private val editor: AnnotationEditor, private val sco
     fun eraseAt(page: Int, point: PdfPoint, tolerance: Float) {
         pendingErase.addLast(Triple(page, point, tolerance))
         if (eraseJob?.isActive == true) return
-        eraseJob = scope.launch {
+        eraseJob = launchEdit {
             while (true) {
                 val (pageIndex, at, reach) = pendingErase.removeFirstOrNull() ?: break
                 editor.annotationAt(pageIndex, at, reach)?.let { editor.delete(it) }
@@ -123,7 +129,7 @@ class AnnotationController(private val editor: AnnotationEditor, private val sco
     }
 
     fun addMarkup(selection: TextSelection, style: MarkupStyle, color: Int) {
-        scope.launch { editor.addMarkup(selection.pageIndex, style, selection.rects, color) }
+        launchEdit { editor.addMarkup(selection.pageIndex, style, selection.rects, color) }
     }
 
     /** The sticky note under [point], if any (notes open when tapped). */
@@ -132,25 +138,39 @@ class AnnotationController(private val editor: AnnotationEditor, private val sco
 
     fun addNote(page: Int, point: PdfPoint, text: String) {
         if (text.isBlank()) return
-        scope.launch { editor.addNote(page, point, text.trim(), NOTE_COLOR) }
+        launchEdit { editor.addNote(page, point, text.trim(), NOTE_COLOR) }
     }
 
     fun editNote(note: AnnotationInfo, text: String) {
-        scope.launch { if (text.isBlank()) editor.delete(note) else editor.editNote(note, text.trim()) }
+        launchEdit { if (text.isBlank()) editor.delete(note) else editor.editNote(note, text.trim()) }
     }
 
     fun delete(annotation: AnnotationInfo) {
-        scope.launch { editor.delete(annotation) }
+        launchEdit { editor.delete(annotation) }
     }
 
     suspend fun annotatedPages(): List<Pair<Int, Int>> = editor.annotatedPages()
 
     fun undo() {
-        scope.launch { editor.undo() }
+        launchEdit { editor.undo() }
     }
 
     fun redo() {
-        scope.launch { editor.redo() }
+        launchEdit { editor.redo() }
+    }
+
+    /**
+     * Waits until every edit started so far has reached the document, so a
+     * save right after the last stroke or undo includes it.
+     */
+    suspend fun awaitEdits() {
+        pendingEdits.first { it == 0 }
+    }
+
+    /** Starts an edit of the document; counted until it is done, even if it is cancelled. */
+    private fun launchEdit(block: suspend () -> Unit): Job {
+        pendingEdits.update { it + 1 }
+        return scope.launch { block() }.apply { invokeOnCompletion { pendingEdits.update { it - 1 } } }
     }
 
     companion object {
