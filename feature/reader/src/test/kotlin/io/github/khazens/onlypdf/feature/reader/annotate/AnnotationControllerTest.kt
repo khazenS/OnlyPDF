@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -155,5 +156,37 @@ class AnnotationControllerTest {
         advanceUntilIdle()
         assertNull(notes.noteAt(0, PdfPoint(5f, 5f), 2f))
         assertEquals(AnnotationKind.UNDERLINE, editor.items.single().kind)
+    }
+
+    @Test
+    fun strokeThenUndoLeavesNothingToSave() = runTest {
+        val notes = AnnotationController(editor, backgroundScope)
+        notes.addStroke(0, listOf(line), PenStyle(0, 2f))
+        runCurrent()
+        assertTrue(editor.hasUnsavedChanges)
+
+        notes.undo()
+        runCurrent()
+        assertFalse(editor.hasUnsavedChanges)
+    }
+
+    @Test
+    fun editAfterUndoPastTheSavedStateStaysUnsaved() = runTest {
+        val notes = AnnotationController(editor, backgroundScope)
+        notes.addStroke(0, listOf(line), PenStyle(0, 2f))
+        runCurrent()
+        editor.savePoint.markSaved(editor.savePoint.current)
+
+        notes.undo()
+        runCurrent()
+        assertTrue(editor.hasUnsavedChanges)
+        notes.redo()
+        runCurrent()
+        assertFalse(editor.hasUnsavedChanges)
+
+        notes.undo()
+        notes.addStroke(0, listOf(line), PenStyle(0, 2f))
+        runCurrent()
+        assertTrue(editor.hasUnsavedChanges)
     }
 }

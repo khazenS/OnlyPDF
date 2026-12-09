@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,6 +96,14 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun ReaderRoute(viewModel: ReaderViewModel, onBack: () -> Unit) {
+    // The app has one window, so "Open with" can swap the document under this screen.
+    // Keyed on the document, all screen state (dialogs, search bar, panels) starts fresh
+    // for a new one, and the old document's state is never shown for it. Rotation keeps it.
+    key(viewModel.documentKey) { ReaderRouteContent(viewModel, onBack) }
+}
+
+@Composable
+private fun ReaderRouteContent(viewModel: ReaderViewModel, onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     when (val current = state) {

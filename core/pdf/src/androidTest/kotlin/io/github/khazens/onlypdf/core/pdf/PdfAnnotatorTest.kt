@@ -121,6 +121,30 @@ class PdfAnnotatorTest {
     }
 
     @Test
+    fun undoBackToTheSavedStateLeavesNothingToSave() = runTest {
+        open("small.pdf").use { doc ->
+            val notes = doc.annotator
+            notes.addInk(0, line, red, 3f)
+            notes.undo()
+            assertFalse(notes.hasUnsavedChanges)
+
+            notes.redo()
+            assertTrue(notes.hasUnsavedChanges)
+            notes.markSaved(notes.saveTo(File(context.cacheDir, "undo-saved.pdf"))!!)
+            notes.undo()
+            assertTrue(notes.hasUnsavedChanges)
+            notes.redo()
+            assertFalse(notes.hasUnsavedChanges)
+
+            // A new edit after undo drops the saved state from the redo list.
+            notes.undo()
+            notes.addInk(1, line, red, 3f)
+            assertTrue(notes.hasUnsavedChanges)
+            assertFalse(notes.undoState.value.canRedo)
+        }
+    }
+
+    @Test
     fun savedAnnotationsSurviveReopening() = runTest {
         val out = File(context.cacheDir, "saved-small.pdf")
         open("small.pdf").use { doc ->

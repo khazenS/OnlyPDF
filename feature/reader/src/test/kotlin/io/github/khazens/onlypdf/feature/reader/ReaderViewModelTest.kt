@@ -31,7 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /** Fake source that returns queued results and records the passwords it was given. */
-private class FakeSource(vararg results: OpenResult) : DocumentSource {
+internal class FakeSource(vararg results: OpenResult) : DocumentSource {
     val queue = ArrayDeque(results.toList())
     val passwords = mutableListOf<String?>()
 

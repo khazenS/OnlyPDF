@@ -102,6 +102,9 @@ class ReaderViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
+    /** Which document this reader shows; the screen starts fresh when it changes. */
+    val documentKey: String get() = uri.toString()
+
     private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
 

@@ -7,6 +7,7 @@ import io.github.khazens.onlypdf.core.pdf.DocumentChange
 import io.github.khazens.onlypdf.core.pdf.MarkupStyle
 import io.github.khazens.onlypdf.core.pdf.PdfPoint
 import io.github.khazens.onlypdf.core.pdf.PdfRect
+import io.github.khazens.onlypdf.core.pdf.SavePoint
 import io.github.khazens.onlypdf.core.pdf.UndoState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,9 +24,12 @@ internal class FakeEditor : AnnotationEditor {
     override val changes = MutableStateFlow(DocumentChange(0, null))
     override val undoState = MutableStateFlow(UndoState())
     override val revision get() = changes.value.revision
-    override val hasUnsavedChanges get() = changes.value.revision > 0
+    val savePoint = SavePoint()
+    override val hasUnsavedChanges get() = savePoint.hasUnsavedChanges
 
-    private fun bump(page: Int?) {
+    /** Undo and redo only move the save point; [items] stay as they are. */
+    private fun bump(page: Int?, history: Boolean = false) {
+        if (!history) savePoint.onEdit()
         changes.value = DocumentChange(changes.value.revision + 1, page)
     }
 
@@ -71,7 +75,13 @@ internal class FakeEditor : AnnotationEditor {
 
     override suspend fun annotatedPages() = items.groupBy { it.pageIndex }.map { it.key to it.value.size }
 
-    override suspend fun undo() = Unit
+    override suspend fun undo() {
+        savePoint.onUndo()
+        bump(null, history = true)
+    }
 
-    override suspend fun redo() = Unit
+    override suspend fun redo() {
+        savePoint.onRedo()
+        bump(null, history = true)
+    }
 }

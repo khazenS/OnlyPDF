@@ -46,11 +46,10 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
     private val _undoState = MutableStateFlow(UndoState())
     override val undoState: StateFlow<UndoState> = _undoState.asStateFlow()
 
-    @Volatile
-    private var savedRevision = 0
+    private val savePoint = SavePoint()
 
-    /** True when there are edits that were not saved yet. */
-    override val hasUnsavedChanges: Boolean get() = revision != savedRevision
+    /** True when the document differs from what was last saved (undo back to it counts as clean). */
+    override val hasUnsavedChanges: Boolean get() = savePoint.hasUnsavedChanges
 
     private var journalEnabled = false
 
@@ -179,24 +178,30 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
         if (count > 0) index to count else null
     }
 
-    override suspend fun undo() = history(canRun = { it.canUndo() }, action = { it.undo() })
+    override suspend fun undo() = history(canRun = { it.canUndo() }) {
+        it.undo()
+        savePoint.onUndo()
+    }
 
-    override suspend fun redo() = history(canRun = { it.canRedo() }, action = { it.redo() })
+    override suspend fun redo() = history(canRun = { it.canRedo() }) {
+        it.redo()
+        savePoint.onRedo()
+    }
 
     /**
      * Writes the whole document with its annotations to [file] and returns the
-     * revision that was written, or null on failure. Call [markSaved] with it once
+     * state that was written, or null on failure. Call [markSaved] with it once
      * the file has reached its final place, so a failed copy never looks saved.
      */
     suspend fun saveTo(file: File): Int? = owner.onWorker(null) {
         val document = pdf ?: return@onWorker null
-        val written = revision
+        val written = savePoint.current
         document.save(file.path, "")
         written
     }
 
-    fun markSaved(revision: Int) {
-        savedRevision = revision
+    fun markSaved(state: Int) {
+        savePoint.markSaved(state)
     }
 
     /** Runs one edit as a single undo step and reports the change. */
@@ -211,8 +216,13 @@ class PdfAnnotator internal constructor(private val owner: PdfDocument) : Annota
                 document.abandonOperation()
                 throw e
             }
-            if (changed) document.endOperation() else document.abandonOperation()
-            if (changed) changed(pageIndex, document)
+            if (changed) {
+                document.endOperation()
+                savePoint.onEdit()
+                changed(pageIndex, document)
+            } else {
+                document.abandonOperation()
+            }
             changed
         }
 

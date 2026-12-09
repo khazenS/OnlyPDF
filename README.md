@@ -1,119 +1,91 @@
 # OnlyPDF
 
-A fast, ad-free, open source PDF reader for Android.
+A fast, private, open source PDF reader and note taker for Android.
 
-OnlyPDF opens PDFs from WhatsApp, your browser, a file manager or the system file
-picker and lets you read them smoothly. It has no ads, no tracking and no
-telemetry, and it does not even request the internet permission.
+## Why OnlyPDF
 
-> Status: early development (phase 3 of the [roadmap](#roadmap) is done).
-> Library features and cloud sync are next.
+- **No ads, no tracking, no internet.** The app does not even request the
+  internet permission, and it needs no storage permission either: it only sees
+  the files you open with it.
+- **Open source** under the AGPL v3.
+- **Your notes stay in the PDF.** Highlights, drawings and sticky notes are
+  saved as standard PDF annotations inside the file, so other PDF apps on your
+  phone or computer show them too.
+- **Safe saving.** The original is backed up before it is written and restored
+  if anything goes wrong, so a failed save never leaves you with a broken file.
+- **Works with files you can't change.** PDFs opened from WhatsApp or a browser
+  are often read-only; OnlyPDF then saves a copy with your notes in
+  `Documents/OnlyPDF`.
+- **Made for a stylus.** A pen writes right away, its eraser tip or side button
+  erases, and your palm and fingers keep scrolling and zooming.
+- **Fast.** Smooth scrolling with [MuPDF](https://mupdf.com/), and text stays
+  sharp at any zoom level.
+
+## Download / Install
+
+Requires Android 8.0 or newer.
+
+1. Open the [latest release](https://github.com/khazenS/OnlyPDF/releases/latest)
+   on your phone and download one APK:
+   - `OnlyPDF-<version>-arm64-v8a.apk` for almost all modern phones
+   - `OnlyPDF-<version>-universal.apk` if you are not sure (larger, works everywhere)
+   - `armeabi-v7a` is for old 32-bit phones, `x86_64` for emulators and some
+     tablets/Chromebooks
+2. Open the downloaded file. If Android asks, allow your browser or file
+   manager to **install unknown apps**.
+3. Tap **Install**. Updates are installed the same way, over the old version.
 
 ## Features
 
-- Appears in **"Open with"** for PDFs shared from other apps
-- Open local files with the system file picker (Nextcloud and Google Drive work
-  there too if their apps are installed)
-- Continuous vertical scrolling, pinch zoom, double tap zoom, fling
-- Sharp text at any zoom level: pages are re-rendered in tiles for the visible area
-- Page indicator, fast scroll handle and "go to page"
+**Reading**
+- Appears in "Open with" for PDFs from other apps; opens files with the system
+  file picker (including Nextcloud or Google Drive if their apps are installed)
+- Continuous scrolling, pinch and double tap zoom, page indicator, fast scroll
+  and "go to page"
 - Recent files with thumbnails; each file remembers its page and zoom
-- Page colors: normal, **night** (inverted) and sepia
-- Full screen reading, optional "keep screen on"
-- Password protected PDFs
-- **Search** in the whole document with highlighted matches and previous/next
-  (case-insensitive, Turkish letters included)
-- **Select text** with a long press, adjust it with handles, copy or share it
-- **Table of contents**, a **page thumbnail grid** and **bookmarks**
-- Tap links inside the PDF: internal links jump to their page, web, e-mail and
-  phone links open in the matching app
-- **Two pages side by side** in landscape (optional)
-- **Notes**, saved as standard PDF annotations so other PDF apps show them too:
-  - highlight, underline and strike out selected text
-  - pen and highlighter with color and thickness, low-latency drawing with
-    [androidx.ink](https://developer.android.com/jetpack/androidx/releases/ink)
-  - a stylus writes right away, its eraser tip or side button erases; fingers
-    keep scrolling and zooming (palm rejection)
-  - eraser, sticky notes, undo and redo, and a list of pages with notes
-- Notes are saved automatically when you leave the reader or switch apps.
-  Files that can't be changed (for example from WhatsApp) get a copy with your
-  notes in `Documents/OnlyPDF`. "Save as" and "Share PDF" are in the menu.
-- English and Turkish
+- Night (inverted) and sepia page colors, full screen, "keep screen on"
+- Password protected PDFs, two pages side by side in landscape
 
-## Privacy
+**Studying**
+- Search the whole document with highlighted matches
+- Select, copy and share text
+- Table of contents, page thumbnail grid and bookmarks
+- Clickable links inside the PDF
 
-OnlyPDF works fully offline. The app has no `INTERNET` permission, no analytics
-and no ads. It does not ask for storage permission either: files are opened
-through Android's Storage Access Framework, so the app only sees the files you
-give it.
+**Notes**
+- Highlight, underline and strike out text
+- Pen and highlighter with colors and thickness, low-latency drawing
+- Eraser, sticky notes, undo/redo and a list of pages with notes
+- Automatic saving, plus "Save as" and "Share PDF"
 
-## Building
+English and Turkish.
 
-Requirements: JDK 21 and the Android SDK (the build downloads missing SDK
-platforms itself).
+## Building and testing
+
+Requirements: JDK 21 and the Android SDK.
 
 ```bash
-./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
-./gradlew installDebug           # install on a connected device or emulator
+./gradlew assembleDebug              # debug APK (id io.github.khazens.onlypdf.debug)
+./gradlew assembleRelease            # one APK per ABI plus a universal APK
+./gradlew ktlintCheck testDebugUnitTest verifyRoborazziDebug
+./gradlew connectedDebugAndroidTest  # on a running emulator or device
 ```
 
-The debug build uses the application id `io.github.khazens.onlypdf.debug`, so it
-can be installed next to a release build.
+Test PDFs live in [`testdata/`](testdata/) (regenerate with `testdata/generate.sh`).
 
-## Testing
+Code layout: `app/` (activity, "Open with"), `core/pdf/` (MuPDF wrapper),
+`core/data/` (Room and DataStore), `feature/library/` (home screen),
+`feature/reader/` (reader, search, selection, notes).
 
-```bash
-./gradlew ktlintCheck            # code style
-./gradlew testDebugUnitTest      # JVM + Robolectric tests, no device needed
-./gradlew verifyRoborazziDebug   # compare UI screenshots with the recorded ones
-./gradlew recordRoborazziDebug   # re-record screenshots after an intended UI change
-./gradlew connectedDebugAndroidTest  # tests on a running emulator or device
-```
+## Releasing
 
-The PDFs used by the tests live in [`testdata/`](testdata/) and can be
-regenerated with `testdata/generate.sh`.
-
-## Project structure
-
-```
-app/               Activity, "Open with" handling, screen switching, theme
-core/pdf/          MuPDF wrapper: opening, passwords, rendering pages and tiles
-core/data/         Room database (recent files, bookmarks) and DataStore (settings)
-feature/library/   Home screen: recent files, "Open file", theme
-feature/reader/    Reader screen, the zoomable page viewer and its renderer,
-                   search, text selection, links and note tools (annotate/)
-testdata/          Copyright-free PDFs for tests
-```
-
-The app follows a simple MVVM setup with Jetpack Compose, Kotlin coroutines and
-manual dependency injection (`AppContainer`).
-
-## Releases
-
-Pushing a tag such as `v0.1.0` builds a signed APK and attaches it to a GitHub
-release. The workflow expects these repository secrets:
-
-| Secret | Value |
-|---|---|
-| `ONLYPDF_KEYSTORE_BASE64` | The release keystore, base64 encoded |
-| `ONLYPDF_KEYSTORE_PASSWORD` | Keystore password |
-| `ONLYPDF_KEY_ALIAS` | Key alias |
-| `ONLYPDF_KEY_PASSWORD` | Key password |
-
-## Roadmap
-
-1. **Fast reading** (done)
-2. **Studying** (done): search, text selection, table of contents, page
-   thumbnails, bookmarks, two-page view, clickable links
-3. **Notes** (done): text markup, pen and highlighter with stylus support,
-   eraser, sticky notes, undo/redo, standard PDF annotations
-4. **Library**: folders, tags, favorites, tabs, split screen, book mode
-5. **Cloud**: Nextcloud (WebDAV) and Google Drive. This phase adds the internet
-   permission and will be clearly noted here.
-6. Reading statistics and an F-Droid release
+Push a tag `vX.Y.Z`. The release workflow builds signed APKs with version name
+`X.Y.Z` and version code `X*10000 + Y*100 + Z` (all ABI APKs share it) and
+attaches them to a GitHub release. It needs these repository secrets:
+`ONLYPDF_KEYSTORE_BASE64` (base64 of the keystore), `ONLYPDF_KEYSTORE_PASSWORD`,
+`ONLYPDF_KEY_ALIAS`, `ONLYPDF_KEY_PASSWORD`.
 
 ## License
 
 OnlyPDF is licensed under the [GNU Affero General Public License v3.0](LICENSE).
-It uses [MuPDF](https://mupdf.com/) by Artifex Software, which is also licensed
-under the AGPL.
+It uses [MuPDF](https://mupdf.com/) by Artifex Software, also AGPL licensed.

@@ -18,21 +18,52 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Check signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ONLYPDF_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ONLYPDF_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ONLYPDF_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ONLYPDF_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing ONLYPDF_KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing ONLYPDF_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing ONLYPDF_KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ] || missing="$missing ONLYPDF_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing signing secrets:$missing. Add them under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Read version from tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not of the form vX.Y.Z"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
       # The keystore is stored base64-encoded in the ONLYPDF_KEYSTORE_BASE64 secret.
       - name: Decode signing keystore
-        run: echo "${{ secrets.ONLYPDF_KEYSTORE_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/release.jks"
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ONLYPDF_KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
 
-      - name: Build signed release APK
+      - name: Build signed release APKs
         env:
           ONLYPDF_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
           ONLYPDF_KEYSTORE_PASSWORD: ${{ secrets.ONLYPDF_KEYSTORE_PASSWORD }}
           ONLYPDF_KEY_ALIAS: ${{ secrets.ONLYPDF_KEY_ALIAS }}
           ONLYPDF_KEY_PASSWORD: ${{ secrets.ONLYPDF_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: ./gradlew assembleRelease -PappVersion="$VERSION"
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "OnlyPDF-${GITHUB_REF_NAME}.apk"
-          gh release create "$GITHUB_REF_NAME" "OnlyPDF-${GITHUB_REF_NAME}.apk" --generate-notes
+          out=app/build/outputs/apk/release
+          for abi in arm64-v8a armeabi-v7a x86_64 universal; do
+            cp "$out/app-$abi-release.apk" "OnlyPDF-$VERSION-$abi.apk"
+          done
+          gh release create "$GITHUB_REF_NAME" OnlyPDF-"$VERSION"-*.apk --generate-notes

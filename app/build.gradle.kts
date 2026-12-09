@@ -7,12 +7,16 @@ android {
     namespace = "io.github.khazens.onlypdf"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
+    // Release CI passes -PappVersion=X.Y.Z (from the vX.Y.Z tag); local builds use the default.
+    val appVersionName = (findProperty("appVersion") as String?) ?: "0.1.0"
+    val (major, minor, patch) = appVersionName.split(".").map { it.toInt() }
+
     defaultConfig {
         applicationId = "io.github.khazens.onlypdf"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = major * 10000 + minor * 100 + patch
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -31,6 +35,17 @@ android {
                 keyAlias = System.getenv("ONLYPDF_KEY_ALIAS")
                 keyPassword = System.getenv("ONLYPDF_KEY_PASSWORD")
             }
+        }
+    }
+
+    // One APK per ABI plus a universal APK. All of them share the same versionCode:
+    // users install exactly one of them, so they never need to differ.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
         }
     }
 
