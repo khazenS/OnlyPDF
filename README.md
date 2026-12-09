@@ -1,3 +1,5 @@
+<img src="docs/icon.png" alt="OnlyPDF icon" width="96" align="right">
+
 # OnlyPDF
 
 A fast, private, open source PDF reader and note taker for Android.

@@ -1,17 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Placeholder icon: a white page with a folded corner and text lines. -->
+<!-- OnlyPDF icon option 2-highlight: Highlight (foreground) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M38,30h22l12,12v36a2,2 0,0 1,-2 2H38a2,2 0,0 1,-2 -2V32a2,2 0,0 1,2 -2z" />
-    <path
-        android:fillColor="#FFCDD2"
-        android:pathData="M60,30v10a2,2 0,0 0,2 2h10z" />
-    <path
-        android:fillColor="#C62828"
-        android:pathData="M42,50h24v3H42zM42,57h24v3H42zM42,64h16v3H42z" />
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.92"
+        android:scaleY="0.92">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M39,28 H60 L72,40 V77 A3,3 0 0 1 69,80 H39 A3,3 0 0 1 36,77 V31 A3,3 0 0 1 39,28 Z" />
+        <path
+            android:fillColor="#C9CED8"
+            android:pathData="M60,28 V38 A2,2 0 0 0 62,40 H72 Z" />
+        <path
+            android:fillColor="#B7BDC8"
+            android:pathData="M42.7,44 H57.3 A1.7,1.7 0 0 1 59,45.7 V45.699999999999996 A1.7,1.7 0 0 1 57.3,47.4 H42.7 A1.7,1.7 0 0 1 41,45.699999999999996 V45.7 A1.7,1.7 0 0 1 42.7,44 Z" />
+        <path
+            android:fillColor="#FFD23F"
+            android:pathData="M41.0,51 H67.0 A2.5,2.5 0 0 1 69.5,53.5 V58.5 A2.5,2.5 0 0 1 67.0,61 H41.0 A2.5,2.5 0 0 1 38.5,58.5 V53.5 A2.5,2.5 0 0 1 41.0,51 Z" />
+        <path
+            android:fillColor="#22262E"
+            android:pathData="M42.7,54.3 H65.3 A1.7,1.7 0 0 1 67,56.0 V55.99999999999999 A1.7,1.7 0 0 1 65.3,57.699999999999996 H42.7 A1.7,1.7 0 0 1 41,55.99999999999999 V56.0 A1.7,1.7 0 0 1 42.7,54.3 Z" />
+        <path
+            android:fillColor="#B7BDC8"
+            android:pathData="M42.7,66 H65.3 A1.7,1.7 0 0 1 67,67.7 V67.7 A1.7,1.7 0 0 1 65.3,69.4 H42.7 A1.7,1.7 0 0 1 41,67.7 V67.7 A1.7,1.7 0 0 1 42.7,66 Z" />
+        <path
+            android:fillColor="#B7BDC8"
+            android:pathData="M42.7,72.5 H55.3 A1.7,1.7 0 0 1 57,74.2 V74.2 A1.7,1.7 0 0 1 55.3,75.9 H42.7 A1.7,1.7 0 0 1 41,74.2 V74.2 A1.7,1.7 0 0 1 42.7,72.5 Z" />
+    </group>
 </vector>
